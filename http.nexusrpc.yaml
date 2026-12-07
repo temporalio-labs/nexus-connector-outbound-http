@@ -1,0 +1,73 @@
+nexusrpc: "1.0.0"
+$schema: https://json-schema.org/draft/2020-12/schema
+
+services:
+  HTTPService:
+    # The wire names are pinned: without fqn, nexgen would capitalize them.
+    fqn: HTTPService
+    x-go-name: HTTPService
+    description: "Makes outbound HTTP requests on behalf of callers in other namespaces."
+    operations:
+      request:
+        fqn: request
+        description: "Make one HTTP request, with retries, and return the response."
+        input:
+          $ref: "#/$defs/RequestInput"
+        output:
+          $ref: "#/$defs/RequestOutput"
+
+$defs:
+  RequestInput:
+    type: object
+    properties:
+      url:
+        type: string
+        x-go-name: URL
+        description: "Absolute http or https URL"
+      method:
+        type: string
+        enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+        default: GET
+        description: "HTTP method"
+      headers:
+        type: object
+        additionalProperties:
+          type: string
+        description: "Request headers. HTTP_CONNECTOR_SECRET_<NAME> anywhere in a value is replaced with that environment variable on the Outbound Connector, which holds only the key. An Authorization value that is only the name is sent as Bearer <key>; Basic user:HTTP_CONNECTOR_SECRET_<NAME> (not base64) is sent as Basic base64(user:<key>)"
+      queryParams:
+        type: object
+        additionalProperties:
+          type: string
+        description: "Query parameters, added to any already in the URL. HTTP_CONNECTOR_SECRET_<NAME> anywhere in a value is replaced with that environment variable on the Outbound Connector"
+      body:
+        type: string
+        description: "Request body, as text. Never searched for secret names"
+    required:
+      - url
+    additionalProperties: false
+
+  RequestOutput:
+    type: object
+    properties:
+      statusCode:
+        type: integer
+      status:
+        type: string
+        description: "Status line, such as 200 OK"
+      headers:
+        type: object
+        additionalProperties:
+          type: array
+          items:
+            type: string
+      body:
+        type: string
+      durationMillis:
+        type: integer
+        description: "How long the HTTP call took"
+    required:
+      - statusCode
+      - status
+      - headers
+      - body
+      - durationMillis
