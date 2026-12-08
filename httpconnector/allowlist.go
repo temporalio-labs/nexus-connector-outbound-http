@@ -1,6 +1,7 @@
 package httpconnector
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -45,6 +46,8 @@ func ParseDomains(name, v string, showEntries bool) ([]string, error) {
 		}
 		return fmt.Sprintf("entry %d", i+1)
 	}
+	// Every entry that isn't a domain is reported at once, so one fix is enough.
+	var problems []error
 	entries := strings.Split(v, ",")
 	for i, entry := range entries {
 		d, excluded := strings.CutPrefix(strings.TrimSpace(entry), Exclude)
@@ -53,8 +56,9 @@ func ParseDomains(name, v string, showEntries bool) ([]string, error) {
 			if !showEntries && problem == problemCharacter {
 				problem += " (is a secret in this variable by mistake?)"
 			}
-			return nil, fmt.Errorf("%s must be a comma-separated list of domains, such as \"example.com, api.example.org\"; %s isn't a domain: %s",
-				name, entryName(i, entry), problem)
+			problems = append(problems, fmt.Errorf("%s must be a comma-separated list of domains, such as \"example.com, api.example.org\"; %s isn't a domain: %s",
+				name, entryName(i, entry), problem))
+			continue
 		}
 		if excluded {
 			d = Exclude + d
@@ -62,6 +66,9 @@ func ParseDomains(name, v string, showEntries bool) ([]string, error) {
 			allowed = append(allowed, d)
 		}
 		domains = append(domains, d)
+	}
+	if len(problems) > 0 {
+		return nil, errors.Join(problems...)
 	}
 	if len(allowed) == 0 {
 		return nil, fmt.Errorf("%s has only exclusions (entries starting with %s): list the domains to allow too, such as \"example.com, !internal.example.com\"",
@@ -81,7 +88,8 @@ func ParseDomains(name, v string, showEntries bool) ([]string, error) {
 const problemCharacter = "it has a character other than letters, digits, hyphens and dots"
 
 // domainProblem says why d, in lower case, isn't a domain name or IPv4 address, or is "" if it is
-// one: at least two dot-separated labels of letters, digits and hyphens. A single label, such as a
+// one: at least two dot-separated labels of letters, digits and hyphens, none starting or ending
+// with a hyphen. A single label, such as a
 // top-level domain like "com", isn't one: it would allow every host under it. A last label of only
 // digits makes d an IPv4 address, as in a URL, so it must be a complete one: "10.0" or "0.5" isn't
 // a domain. The reason never quotes d, which can be a secret put in the wrong variable.
@@ -105,14 +113,22 @@ func domainProblem(d string) string {
 		return "it is a single label, such as com or localhost, which would allow every host under it; give at least two, such as example.com"
 	}
 	if last := d[strings.LastIndexByte(d, '.')+1:]; last != "" && strings.Trim(last, "0123456789") == "" {
-		if ip, err := netip.ParseAddr(d); err != nil || !ip.Is4() {
+		ip, err := netip.ParseAddr(d)
+		if err != nil || !ip.Is4() {
 			return "it ends in a number, so it is read as an IPv4 address, but isn't a complete one, such as 10.0.0.5"
+		}
+		if ip.IsUnspecified() {
+			// 0.0.0.0 is no host, though dialing it reaches the Outbound Connector's own machine.
+			return "it is the unspecified address 0.0.0.0, which isn't a host; give the host's own address"
 		}
 		return ""
 	}
 	for label := range strings.SplitSeq(d, ".") {
 		if label == "" {
 			return "it has an empty label, such as a leading dot or two dots in a row"
+		}
+		if strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return "a label starts or ends with a hyphen, which no host name does"
 		}
 	}
 	return ""

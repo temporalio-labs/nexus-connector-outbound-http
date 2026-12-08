@@ -135,7 +135,8 @@ func TestAttemptTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 10*time.Second, d)
 
-	for _, bad := range []string{"9", "0", "-1", "1.5", "30s", " 30"} {
+	// 18446744084 seconds overflowed to about 10s, and was accepted.
+	for _, bad := range []string{"9", "0", "-1", "1.5", "30s", " 30", "18446744084", "99999999999"} {
 		_, err := attemptTimeoutSetting.Get(settings.Map{attemptTimeout: bad})
 		require.EqualError(t, err, attemptTimeout+` must be a whole number of seconds, at least 10; got "`+bad+`"`)
 	}
@@ -157,7 +158,8 @@ func TestMaxDuration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 90*time.Minute, d)
 
-	for _, bad := range []string{"0", "-1", "1.5", "1h", " 2"} {
+	// 153722867280 minutes overflowed to a negative duration, and was accepted.
+	for _, bad := range []string{"0", "-1", "1.5", "1h", " 2", "153722867280", "153722868"} {
 		_, err := maxDurationSetting.Get(settings.Map{maxDuration: bad})
 		require.ErrorContains(t, err, maxDuration, "value %q", bad)
 	}

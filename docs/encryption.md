@@ -5,30 +5,21 @@ reads, so your requests and responses reach Temporal, and Temporal Cloud, only e
 **payload codec**, the standard Temporal mechanism: the same codec your own workers use, and the
 same codec server the Temporal UI uses to show payloads decrypted.
 
-With no codec set, payloads go to Temporal as they are. The `payload codec` line in the startup
-report's Temporal section says which.
-
-## How it fits together
-
 ```
  your workflow ──encrypt──▶ Temporal ──▶ Outbound Connector ──decrypt──▶ HTTP API
  (codec)                    (ciphertext)  (same codec)
 ```
 
-**Everything that reads or writes these payloads must use the same codec and keys**: your callers'
-workers and the Outbound Connector, and the codec server behind the Temporal UI, if you want to read
-payloads there. A worker without the codec fails to decode what the others encrypted.
-
-The Outbound Connector has to see plaintext to do its job: it sends the request your workflow passed
-to the HTTP API, and returns the response. Run it where you would run any code that handles the
-data.
+**Everything that reads these payloads must use the same codec and keys**: your callers' workers,
+the Outbound Connector, and the codec server behind the Temporal UI if you want to read payloads
+there. The connector sees plaintext, since it sends your request to the HTTP API, so run it where
+you would run any code that handles the data.
 
 ## Turn it on
 
 ### With a codec server (no code)
 
-Point the Outbound Connector at your codec server, the HTTP service that encodes and decodes
-payloads for the Temporal UI and CLI:
+Point the Outbound Connector at your codec server:
 
 ```bash
 export TEMPORAL_CODEC_ENDPOINT=https://codec.example.com
@@ -44,34 +35,15 @@ endpoint = "https://codec.example.com"
 auth = "Bearer <token>"
 ```
 
-The Outbound Connector sends each payload to `<endpoint>/encode` and `<endpoint>/decode`, with the
-`X-Namespace` header set to its namespace, as the UI and CLI do, so a codec server that picks keys
-by namespace works unchanged. The Outbound Connector holds no keys.
-
-At startup, after logging its startup report, the Outbound Connector encrypts a test payload and decrypts it
-again:
-
-```
-INFO Payload codec works: payloads are encoded with the remote codec at https://codec.example.com (TEMPORAL_CODEC_AUTH set)
-```
-
-Until that works it waits, logging why every 5 seconds:
-
-```
-WARN Can't use the payload codec yet; retrying in 5s. Check the codec server is running and TEMPORAL_CODEC_ENDPOINT and TEMPORAL_CODEC_AUTH are right. error="encode a test payload: Unauthorized: ..."
-```
-
-An endpoint that isn't an `http` or `https` URL stops the Outbound Connector at once. A codec
-server that returns the test payload unchanged is a warning: payloads would reach Temporal
-unencrypted.
-
-Each call to the codec server is an HTTP round trip, a few per `request`. Run the codec server
-close to the Outbound Connector.
+At startup the connector checks the codec works, and waits, logging why, until it does. Keep the
+codec server up while the connector runs, and close to it: each request makes a few calls to it. If
+the codec server is down when a response needs encrypting, the attempt is retried, and **the request
+is sent again**, a `POST` included.
 
 ### With a codec compiled in
 
-If you would rather not run a codec server, build the Outbound Connector with your codec. Add a
-file to the `codec` package, such as `nexus-connector-shared/codec/mycodec.go`:
+To skip the codec server, build the Outbound Connector with your codec. Add a file to the `codec`
+package, such as `nexus-connector-shared/codec/mycodec.go`:
 
 ```go
 package codec
@@ -81,36 +53,26 @@ import "example.com/yourcompany/temporalcodec"
 func init() { PayloadCodecs = append(PayloadCodecs, temporalcodec.New()) }
 ```
 
-then build as usual (`go build -o bin/ ./cmd/outbound`). The startup log says
-`encoded with 1 codec(s) compiled in`, and the same startup check runs. You can combine both: the
-codec server's encoding runs first, then the compiled-in codecs.
+then build as usual (`go build -o bin/ ./cmd/outbound`).
 
 ## What is encrypted
 
-| | Encrypted | Not encrypted |
-|---|---|---|
-| **Outbound Connector** | Each `request`'s input (the URL, method, headers, query parameters and body) and its result (the response's status, headers and body), and the same as the `Request` activity's input and result. Errors it returns: their details (the `RequestOutput`: on a non-2xx response, the response's status, headers and body), messages (which name the URL) and stack traces. | Whether each error is retryable. The activity ID (`http-<Nexus request ID>`: no request content). The endpoint, service and operation names. |
-| **The HTTP API** | | Requests and responses: the Outbound Connector sends what the caller passed, decrypted, and reads the response as the API sends it. Use `https` URLs to keep them encrypted on the network. |
+Each request and response, and each error's message and details (including the HTTP response). Not
+encrypted: whether an error is retryable, the activity ID, and the endpoint, service and operation
+names. The HTTP API gets the request decrypted, so use `https` URLs.
 
-**Errors are encrypted too.** With a codec set, the Outbound Connector uses a failure converter that
-encrypts each error's details, message and stack trace (`EncodeCommonAttributes`). Temporal then
-stores the message as `Encoded failure`; whether the error is retryable stays readable, but its
-detail, with the HTTP status, does not. Your workers need the same failure
-converter to read the messages: `temporal.NewDefaultFailureConverter` with your data converter and
-`EncodeCommonAttributes: true`; the demo's ENCRYPTION block sets it. Without it, a worker sees `Encoded failure` and no error is
-raised. The Temporal UI shows the messages through the codec server; without it, `Encoded failure`.
-A worker that encrypts errors reads unencrypted ones as they are, so the two can be mixed.
+**To read encrypted errors, your workers need the matching failure converter:**
+`temporal.NewDefaultFailureConverter` with your data converter and `EncodeCommonAttributes: true`.
+Without it, a worker sees the message `Encoded failure`.
 
-Secrets are never in payloads: a request names a `HTTP_CONNECTOR_SECRET_*` variable, and the value
-stays in the Outbound Connector's environment (see
-[API keys and secrets](usage.md#api-keys-and-secrets)).
+API keys are never in payloads at all: a request names a secret, and its value stays on the
+connector (see [API keys and secrets](usage.md#api-keys-and-secrets)).
 
 ## Try it in the demo
 
-The test workflow ([Testing](testing.md#test-workflow)) can run encrypted end to end. It uses a demo
-codec, AES-256-GCM with a key derived from a passphrase (`nexus-connector-shared/test/encryption`),
-and a demo codec server that serves it (`nexus-connector-shared/test/encryption/codecserver`). They
-are for the demo only: a real codec gets its keys from a key management service.
+The test workflow ([Testing](testing.md#test-workflow)) can run encrypted end to end, with a demo
+codec and codec server. They are for the demo only: a real codec gets its keys from a key
+management service.
 
 1. Pick a passphrase and use it in every terminal below:
 
@@ -143,35 +105,28 @@ are for the demo only: a real codec gets its keys from a key management service.
    ```
 
    Then run the test workflow as in [Testing](testing.md#test-workflow), with `DEMO_ENCRYPTION_KEY`
-   set in the test caller's worker's and starter's terminals. They encrypt with the codec directly,
-   in a block of `testcaller/client.go` marked `BEGIN ENCRYPTION (optional)`; the Outbound Connector
-   uses the codec server. With the same passphrase everywhere, everything works as before.
+   set in the test caller's worker's and starter's terminals.
 
-5. See that Temporal holds only ciphertext. The UI shows payloads decrypted, through the codec
-   server; the CLI, without it, shows what Temporal stores:
+5. See that Temporal holds only ciphertext. The UI shows payloads decrypted; the CLI shows what
+   Temporal stores:
 
    ```bash
    temporal workflow show --namespace http-testcaller --workflow-id <the ID the starter printed> --output json | grep -m3 encoding
    ```
 
-   Each payload's `encoding` is `binary/encrypted` (base64 in the output).
+   Each payload's `encoding` is `binary/encrypted`.
 
-### Leaving encryption out of your own code
-
-The demo's encryption is self-contained so you can copy the test caller without it. In
-`testcaller/client.go`, delete the block between `BEGIN ENCRYPTION (optional)` and
-`END ENCRYPTION (optional)`, and the import marked `ENCRYPTION (optional)`. Nothing else uses them.
-To keep encryption, keep both and replace the demo codec with yours.
+The demo's encryption is in `testcaller/client.go`, between `BEGIN ENCRYPTION (optional)` and
+`END ENCRYPTION (optional)`, plus an import marked `ENCRYPTION (optional)`. Delete them to copy the
+test caller without encryption, or replace the demo codec with yours.
 
 ## Troubleshooting
 
 - **`Can't use the payload codec yet`** at startup: the codec server isn't reachable, or refused the
-  request (`Unauthorized`: check `TEMPORAL_CODEC_AUTH`). The Outbound Connector waits; fix it and it
-  carries on.
+  request (`Unauthorized`: check `TEMPORAL_CODEC_AUTH`). The connector waits; fix it and it carries
+  on.
 - **A worker fails to decode payloads with encoding `binary/encrypted`**: that worker has no codec,
   or a different one. Give every worker the same codec and keys.
-- **`payload encrypted with key "...", but this codec has key "..."`** (demo codec): the programs
-  have different `DEMO_ENCRYPTION_KEY` values.
 - **The UI shows `binary/encrypted` payloads**: start it with the codec server
   (`--ui-codec-endpoint` for the dev server; on Temporal Cloud, set the codec server in the UI's
   settings).

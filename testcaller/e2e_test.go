@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -496,11 +497,18 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 	callerWorker.RegisterWorkflow(testcaller.DemoWorkflow)
 	callerWorker.RegisterWorkflow(fetchWorkflow)
 	callerWorker.RegisterActivity(fetchTwice)
+	callerWorker.RegisterActivity(fetchReordered)
+	callerWorker.RegisterActivity(fetchUntil200)
+	callerWorker.RegisterWorkflow(pollWorkflow)
+	callerWorker.RegisterActivity(fetchOnce)
+	callerWorker.RegisterWorkflow(largeRequestWorkflow)
+	callerWorker.RegisterWorkflow(refusedWorkflow)
+	callerWorker.RegisterActivity(fetchRefused)
 	require.NoError(t, callerWorker.Start())
 	t.Cleanup(callerWorker.Stop)
 
 	// counting answers "<path><via> #<n>", n counting the requests with that path and via query
-	// parameter, and 404 for /missing.
+	// parameter, and 404 for /missing and for the first request to /flaky.
 	counting := func(t *testing.T) (*httptest.Server, func(key string) int) {
 		var mu sync.Mutex
 		hits := map[string]int{}
@@ -510,7 +518,7 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 			hits[key]++
 			n := hits[key]
 			mu.Unlock()
-			if r.URL.Path == "/missing" {
+			if r.URL.Path == "/missing" || (r.URL.Path == "/flaky" && n == 1) {
 				http.Error(w, "no such thing", http.StatusNotFound)
 				return
 			}
@@ -559,7 +567,7 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 
 	t.Run("a retried activity rejoins its operations instead of sending again", func(t *testing.T) {
 		srv, hits := counting(t)
-		run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: testcaller.TaskQueue}, fetchWorkflow, srv.URL)
+		run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: testcaller.TaskQueue}, fetchWorkflow, srv.URL, "")
 		require.NoError(t, err)
 		var got []string
 		require.NoError(t, run.Get(ctx, &got))
@@ -567,6 +575,68 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 		require.Equal(t, []string{"/first #1", "/second #1"}, got)
 		require.Equal(t, 1, hits("/first"))
 		require.Equal(t, 1, hits("/second"))
+	})
+
+	t.Run("a retry that makes its requests in another order gets each request's own response", func(t *testing.T) {
+		srv, hits := counting(t)
+		run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: testcaller.TaskQueue},
+			fetchWorkflow, srv.URL, "fetchReordered")
+		require.NoError(t, err)
+		var got []string
+		require.NoError(t, run.Get(ctx, &got))
+		// The second attempt asked for /b first: it got /b's response, not /a's.
+		require.Equal(t, []string{"/b #1", "/a #1"}, got)
+		require.Equal(t, 1, hits("/a"))
+		require.Equal(t, 1, hits("/b"))
+	})
+
+	t.Run("a retry sends a request again when its earlier operation failed", func(t *testing.T) {
+		srv, hits := counting(t)
+		run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: testcaller.TaskQueue},
+			fetchWorkflow, srv.URL, "fetchUntil200")
+		require.NoError(t, err)
+		var got []string
+		require.NoError(t, run.Get(ctx, &got))
+		// The first attempt got a 404, a failed operation; the retry started a new one.
+		require.Equal(t, []string{"/flaky #2"}, got)
+		require.Equal(t, 2, hits("/flaky"))
+	})
+
+	t.Run("an activity ID the workflow reuses sends each request", func(t *testing.T) {
+		srv, hits := counting(t)
+		run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: testcaller.TaskQueue},
+			pollWorkflow, srv.URL+"/poll")
+		require.NoError(t, err)
+		var got []string
+		require.NoError(t, run.Get(ctx, &got))
+		require.Equal(t, []string{"/poll #1", "/poll #2"}, got)
+		require.Equal(t, 2, hits("/poll"))
+	})
+
+	t.Run("a workflow's request too large once encoded fails in the workflow", func(t *testing.T) {
+		// Without the client's check, the server rejects the workflow task, which is retried until
+		// the run times out, and the workflow never sees an error.
+		run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+			TaskQueue: testcaller.TaskQueue, WorkflowRunTimeout: 20 * time.Second,
+		}, largeRequestWorkflow, "http://127.0.0.1:1/upload")
+		require.NoError(t, err)
+		var got string
+		require.NoError(t, run.Get(ctx, &got))
+		require.Contains(t, got, "bytes once encoded, more than the")
+	})
+
+	t.Run("an activity returning ActivityError isn't retried; returning the error as it is, it is", func(t *testing.T) {
+		for _, tc := range []struct {
+			wrap     bool
+			attempts int32
+		}{{true, 1}, {false, 3}} {
+			refusedAttempts.Store(0)
+			run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: testcaller.TaskQueue}, refusedWorkflow, tc.wrap)
+			require.NoError(t, err)
+			err = run.Get(ctx, nil)
+			require.ErrorContains(t, err, "not on the Outbound Connector's list of allowed domains", "wrap %v", tc.wrap)
+			require.Equal(t, tc.attempts, refusedAttempts.Load(), "wrap %v", tc.wrap)
+		}
 	})
 
 	t.Run("any Go program", func(t *testing.T) {
@@ -596,15 +666,102 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 	})
 }
 
-// fetchWorkflow runs fetchTwice, retrying it once it fails.
-func fetchWorkflow(ctx workflow.Context, url string) ([]string, error) {
+// fetchWorkflow runs the activity named by activityName, fetchTwice by default, retrying it once
+// it fails.
+func fetchWorkflow(ctx workflow.Context, url string, activityName string) ([]string, error) {
 	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: time.Minute, // at least one Outbound Connector attempt (10s here) plus 10s
 		RetryPolicy:         &temporal.RetryPolicy{InitialInterval: time.Second},
 	})
+	if activityName == "" {
+		activityName = "fetchTwice"
+	}
 	var got []string
-	err := workflow.ExecuteActivity(ctx, fetchTwice, url).Get(ctx, &got)
+	err := workflow.ExecuteActivity(ctx, activityName, url).Get(ctx, &got)
 	return got, err
+}
+
+// fetch GETs url with hc and returns its body.
+func fetch(ctx context.Context, hc *http.Client, url string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return string(body), err
+}
+
+// fetchReordered GETs url's /a then /b on its first attempt, which then fails, and /b then /a on
+// the next.
+func fetchReordered(ctx context.Context, url string) ([]string, error) {
+	hc := httpclient.ForActivity(ctx)
+	paths := []string{"/a", "/b"}
+	if activity.GetInfo(ctx).Attempt > 1 {
+		paths = []string{"/b", "/a"}
+	}
+	var got []string
+	for _, path := range paths {
+		body, err := fetch(ctx, hc, url+path)
+		if err != nil {
+			return nil, err
+		}
+		got = append(got, body)
+	}
+	if activity.GetInfo(ctx).Attempt == 1 {
+		return nil, errors.New("the first attempt fails after its requests")
+	}
+	return got, nil
+}
+
+// fetchUntil200 GETs url's /flaky, which answers 404 the first time, and fails the attempt on
+// anything but a 200.
+func fetchUntil200(ctx context.Context, url string) ([]string, error) {
+	// Not fetch, which doesn't return the status.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/flaky", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := httpclient.ForActivity(ctx).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("got %d", resp.StatusCode)
+	}
+	return []string{string(body)}, nil
+}
+
+// pollWorkflow runs fetchOnce twice, one after the other, with the same activity ID, as a polling
+// loop with an ID of its own choosing would.
+func pollWorkflow(ctx workflow.Context, url string) ([]string, error) {
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		ActivityID:          "poll",
+		StartToCloseTimeout: time.Minute,
+	})
+	var got []string
+	for range 2 {
+		var body string
+		if err := workflow.ExecuteActivity(ctx, fetchOnce, url).Get(ctx, &body); err != nil {
+			return nil, err
+		}
+		got = append(got, body)
+	}
+	return got, nil
+}
+
+// fetchOnce GETs url with the drop-in client.
+func fetchOnce(ctx context.Context, url string) (string, error) {
+	return fetch(ctx, httpclient.ForActivity(ctx), url)
 }
 
 // fetchTwice GETs url's /first and /second with the drop-in client, then fails its first attempt,
@@ -632,4 +789,43 @@ func fetchTwice(ctx context.Context, url string) ([]string, error) {
 		return nil, errors.New("the first attempt fails after its requests")
 	}
 	return got, nil
+}
+
+// largeRequestWorkflow POSTs 1.2 MB of '"', 2.4 MB once JSON-encoded, to url with ForWorkflow, and
+// returns the error it gets as its result.
+//
+// workflowcheck flags any net/http call in this test package (in package testcaller, DemoWorkflow's
+// passes), though the drop-in's requests are Nexus operations and replay-safe: TestEndToEnd_CallingForms
+// replays DemoWorkflow's history to prove it.
+//
+//workflowcheck:ignore
+func largeRequestWorkflow(ctx workflow.Context, url string) (string, error) {
+	_, err := httpclient.ForWorkflow(ctx).Post(url, "text/plain", strings.NewReader(strings.Repeat(`"`, 1_200_000)))
+	if err == nil {
+		return "", errors.New("the request was sent")
+	}
+	return err.Error(), nil
+}
+
+// refusedAttempts counts fetchRefused's attempts.
+var refusedAttempts atomic.Int32
+
+// refusedWorkflow runs fetchRefused with up to 3 attempts.
+func refusedWorkflow(ctx workflow.Context, wrap bool) error {
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: time.Minute,
+		RetryPolicy:         &temporal.RetryPolicy{InitialInterval: 100 * time.Millisecond, MaximumAttempts: 3},
+	})
+	return workflow.ExecuteActivity(ctx, fetchRefused, wrap).Get(ctx, nil)
+}
+
+// fetchRefused GETs a host the Outbound Connector doesn't allow, and returns the error through
+// httpclient.ActivityError if wrap, else as it is.
+func fetchRefused(ctx context.Context, wrap bool) error {
+	refusedAttempts.Add(1)
+	_, err := fetch(ctx, httpclient.ForActivity(ctx), "https://example.com/")
+	if wrap {
+		return httpclient.ActivityError(err)
+	}
+	return err
 }

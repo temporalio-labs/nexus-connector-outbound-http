@@ -92,3 +92,23 @@ What the Outbound Connector will do:
   - Secret HTTP_CONNECTOR_SECRET_STRIPE may be sent to: api.stripe.com`, nexushost.Report(env, "nexus-connector-outbound-http", opts, a))
 	require.NotContains(t, nexushost.Report(env, "nexus-connector-outbound-http", opts, a), "sk_live_never_logged")
 }
+
+// The report warns about settings that are allowed but probably mistakes: a maximum duration too
+// short for one attempt, and a secret so short that redacting it changes responses.
+func TestReport_Warnings(t *testing.T) {
+	env := settings.Map{"HTTP_CONNECTOR_SECRET_SHORT": "1", "HTTP_CONNECTOR_SECRET_LONG": "sk_live_long_enough"}
+	a := New(Config{
+		AttemptTimeout:  10 * time.Minute,
+		RateLimitWindow: 5 * time.Minute,
+		MaxDuration:     time.Minute,
+		SecretDomains:   map[string][]string{"HTTP_CONNECTOR_SECRET_SHORT": nil, "HTTP_CONNECTOR_SECRET_LONG": nil},
+	}, env)
+	_, lines := a.Report(env)
+	require.Contains(t, lines, "Warning: HTTP_CONNECTOR_MAX_DURATION_MINUTES (1m0s) is shorter than one attempt "+
+		"(HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS, 10m0s) plus 10s, so a call with no timeout of its own, or a longer one, can't finish even one attempt.")
+	require.Contains(t, lines, "Warning: HTTP_CONNECTOR_SECRET_SHORT is shorter than 8 characters. Every place it appears in a response "+
+		"is redacted, so text that merely holds it is changed too.")
+	for _, line := range lines {
+		require.NotContains(t, line, "SECRET_LONG is shorter")
+	}
+}

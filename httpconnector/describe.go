@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/deadline"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/report"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 )
@@ -29,7 +30,30 @@ func (a *HTTPActivities) Report(env settings.Env) ([]report.Section, []string) {
 		}},
 	}
 	behavior := append([]string{"Serve the HTTPService Nexus service, with the operation request.", activityLine}, a.Describe()...)
-	return sections, behavior
+	return sections, append(behavior, a.warnings(env)...)
+}
+
+// minSecretLength is the shortest secret that doesn't draw a warning. Every place a secret appears
+// in a response is redacted, so a short one, such as "1", would also redact text that merely holds
+// it, changing the data the caller gets.
+const minSecretLength = 8
+
+// warnings are settings that are allowed but probably mistakes, for the startup report. They name
+// variables, never a secret's value.
+func (a *HTTPActivities) warnings(env settings.Env) []string {
+	var lines []string
+	if a.maxTotal < a.attemptTimeout+deadline.CallbackMargin {
+		lines = append(lines, fmt.Sprintf("Warning: %s (%s) is shorter than one attempt (%s, %s) plus %s, so a call "+
+			"with no timeout of its own, or a longer one, can't finish even one attempt.",
+			MaxDurationEnvVar, a.maxTotal, AttemptTimeoutEnvVar, a.attemptTimeout, deadline.CallbackMargin))
+	}
+	for _, name := range slices.Sorted(maps.Keys(a.secretDomains)) {
+		if len(lookupSecret(env, name)) < minSecretLength {
+			lines = append(lines, fmt.Sprintf("Warning: %s is shorter than %d characters. Every place it appears in a response "+
+				"is redacted, so text that merely holds it is changed too.", name, minSecretLength))
+		}
+	}
+	return lines
 }
 
 // Describe is the Outbound Connector's setup as lines to log at startup: the allowed domains, or that the

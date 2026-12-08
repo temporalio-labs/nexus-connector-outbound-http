@@ -27,6 +27,11 @@ type limiter struct {
 	until map[string]time.Time // key -> time the entry expires
 }
 
+// maxLimiterKeys is the most keys the limiter holds. Keys hold URLs, which callers choose, so
+// without a bound, 429s from many distinct URLs within one window would grow it without limit.
+// When it is full, mark drops the key whose wait ends first.
+const maxLimiterKeys = 10000
+
 func newLimiter(ttl time.Duration) *limiter {
 	return &limiter{ttl: ttl, until: make(map[string]time.Time)}
 }
@@ -49,14 +54,20 @@ func (l *limiter) remaining(key string, now time.Time) time.Duration {
 
 // mark limits key for wait from now (used on a 429; wait is at most the TTL). It also evicts every
 // expired entry, so the cache holds only keys marked within the last window, not every key ever
-// marked.
+// marked, and, if it still holds maxLimiterKeys others, the one whose wait ends first.
 func (l *limiter) mark(key string, now time.Time, wait time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	var first string
 	for k, exp := range l.until {
 		if !now.Before(exp) {
 			delete(l.until, k)
+		} else if first == "" || exp.Before(l.until[first]) {
+			first = k
 		}
+	}
+	if _, ok := l.until[key]; !ok && len(l.until) >= maxLimiterKeys {
+		delete(l.until, first)
 	}
 	l.until[key] = now.Add(wait)
 }

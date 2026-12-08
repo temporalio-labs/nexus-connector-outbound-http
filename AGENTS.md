@@ -127,10 +127,10 @@ own task queue, or the same configuration if they are meant to share work.
    | `HTTP_CONNECTOR_SECRET_*` | API keys callers name in a header or query parameter value; each holds **only the key**. A value starting with `Bearer ` or `Basic ` (any case), or of the form `<scheme> <key>` (one word, a space, then no space, such as `token ghp_x`), makes the Outbound Connector exit at startup, naming the variable; so does a name with anything but `A-Z`, `0-9` and `_` after the prefix, which a request could never name. |
    | `HTTP_CONNECTOR_SECRET_*_DOMAINS` | **Required for each secret.** Where it may be sent: a list like `HTTP_CONNECTOR_ALLOWED_DOMAINS` (domains with their subdomains, exact IPv4 addresses, `!` exclusions, or `DISABLE ALLOWLIST` for any allowed host). A secret without one, or one whose secret is unset or empty, makes the Outbound Connector exit at startup. A `_DOMAINS` variable is never a secret. |
    | `HTTP_CONNECTOR_RATE_LIMIT_MINUTES` | Optional. Whole minutes ≥ 1, default 5. Any other value makes the Outbound Connector exit at startup. |
-   | `HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS` | Optional. Whole seconds ≥ 10, default 60. One attempt's `StartToCloseTimeout`; each HTTP request times out 5s sooner. A caller's Nexus timeout must be at least this + 10s. Any other value makes the Outbound Connector exit at startup. |
+   | `HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS` | Optional. Whole seconds ≥ 10, default 60. One attempt's `StartToCloseTimeout`; each HTTP request times out 5s sooner. A caller's Nexus timeout must be more than this + 10s (what it has left on arrival must be at least that). Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_MAX_DURATION_MINUTES` | Optional. Whole minutes ≥ 1, default 1500 (25h). The longest a call retries, when the caller's timeout is longer or unset. Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_ALLOW_REDIRECTS` | Optional. `true` or `false` (anything `strconv.ParseBool` takes), default `false`: no redirect is followed, even on the same host. Any other value makes the Outbound Connector exit at startup. |
-   | `HTTP_CONNECTOR_ALLOWED_DOMAINS` | **Required.** Comma-separated domains, e.g. `temporal.io, api.stripe.com`; spaces ignored. Each allows itself and its subdomains; an entry starting with `!` (`Exclude`), such as `!internal.temporal.io`, excludes that host and its subdomains whatever the order, and must be a subdomain of a listed domain. `DISABLE ALLOWLIST` (`DisableAllowlist`, any case) as the whole value allows any host. Unset or empty, or an entry that isn't a bare domain of at least two labels (scheme, port, path, `*`, empty, a single label such as `com` or `localhost`, or a partial IPv4 address such as `10.0`), makes the Outbound Connector exit at startup. An IPv4 entry matches only that address. |
+   | `HTTP_CONNECTOR_ALLOWED_DOMAINS` | **Required.** Comma-separated domains, e.g. `temporal.io, api.stripe.com`; spaces ignored. Each allows itself and its subdomains; an entry starting with `!` (`Exclude`), such as `!internal.temporal.io`, excludes that host and its subdomains whatever the order, and must be a subdomain of a listed domain. `DISABLE ALLOWLIST` (`DisableAllowlist`, any case) as the whole value allows any host. Unset or empty, or an entry that isn't a bare domain of at least two labels (scheme, port, path, `*`, empty, a single label such as `com` or `localhost`, a partial IPv4 address such as `10.0`, `0.0.0.0`, or a label starting or ending with `-`), makes the Outbound Connector exit at startup, listing every bad entry. An IPv4 entry matches only that address. |
    | `TEMPORAL_*` | As above. `TEMPORAL_NAMESPACE` is required unless the profile file sets the namespace. Every one `envconfig` reads is in `settings.Temporal`'s section. |
    | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Optional, read by Go itself (and lower case when upper is unset or empty), not the Outbound Connector's code. Requests use them; the gRPC connection to Temporal uses `HTTPS_PROXY` and `NO_PROXY`. |
 
@@ -146,12 +146,20 @@ resp, err := httpcaller.Request(ctx, httpapi.RequestInput{URL: "https://api.exam
 hc := httpclient.ForWorkflow(ctx) // or ForActivity(ctx) in an activity, New(client, endpoint) anywhere
 ```
 
-The drop-in refuses (before anything starts) a body that isn't UTF-8 and an `Authorization` header
-without an `HTTP_CONNECTOR_SECRET_` name; a final non-2xx comes back as an `*http.Response`. In
-workflow code, never set `http.Client.Timeout` or a request context deadline; vendor SDKs that sleep
-or start goroutines belong in an activity (`ForActivity`). An activity using `ForActivity` must make
-its requests in the same order on every attempt, and its start-to-close timeout must be at least one
-connector attempt + 10s.
+The drop-in refuses (before anything starts) a body that isn't UTF-8, an `Authorization` header
+without an `HTTP_CONNECTOR_SECRET_` name, a method the contract doesn't list, a `req.Host` other
+than the URL's, and in workflow code a request over 2 MiB once encoded; a final non-2xx comes back
+as an `*http.Response`. In an activity, return `httpclient.ActivityError(err)`, not `err`: net/http
+wraps errors in `*url.Error`, so a non-retryable one would be retried. In workflow code, never set
+`http.Client.Timeout` or a request context deadline (they are ignored, and not replay-safe); use one
+client per coroutine (`ForWorkflow` with each `workflow.Go` coroutine's own ctx: a shared one
+panics); vendor SDKs that sleep or start goroutines belong in an activity (`ForActivity`). An
+activity using `ForActivity` may make its requests in any order, from any goroutines: a retry
+rejoins each request's own operation (matched by the request's content), or sends it again if that
+operation failed. Its start-to-close timeout must be at least one connector attempt + 10s. From
+`New` or an activity, a request whose context has no deadline (`hc.Get`) can run up to 25h with
+nothing to cancel it. A caller's own `CheckRedirect` makes `http.Client` follow redirects, one
+operation per hop, whatever `HTTP_CONNECTOR_ALLOW_REDIRECTS` says (docs/calling-with-plugin.md).
 
 Any language can call with a Nexus client for `HTTPService` on the endpoint
 (docs/calling-nexus.md). Go callers use `generated/httpapi`; `testcaller/workflow.go`
@@ -177,15 +185,16 @@ The input as JSON:
 
 | Field | Default | Notes |
 |---|---|---|
-| `url` | required | Absolute `http` or `https`. |
+| `url` | required | Absolute `http` or `https`; a port, if given, 1 to 65535; an IP host not followed by a dot. |
 | `method` | `GET` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, upper case. |
-| `headers`, `queryParams` | none | String maps. Query parameters are added to any in the URL. `HTTP_CONNECTOR_SECRET_<NAME>` in a value is replaced in place with the variable's value (see Rules). |
+| `headers`, `queryParams` | none | String maps. Query parameters are appended after the URL's own query, which is sent exactly as written (a name already there gets one more value). `HTTP_CONNECTOR_SECRET_<NAME>` in a value is replaced in place with the variable's value (see Rules). A `Host` or `Content-Length` header other than what is sent (the URL's host, the body's length), or any `Transfer-Encoding`, is refused (`checkFramingHeader`). |
 | `body` | none | A string; text only (UTF-8), so a JSON body is escaped inside it. Never searched for secret names. |
 
 Only a **2xx** is a result. Redirects aren't followed unless `HTTP_CONNECTOR_ALLOW_REDIRECTS` is
 true; an unfollowed 3xx fails, not retried, with its response. When true, they follow Go's default
-policy (up to 10), except https → http, and except to a host outside
-`HTTP_CONNECTOR_ALLOWED_DOMAINS` unless it is `DISABLE ALLOWLIST`. `Referer` is never sent on a redirect, and once a
+policy (up to 10), except https → http, except to a host outside
+`HTTP_CONNECTOR_ALLOWED_DOMAINS` unless it is `DISABLE ALLOWLIST`, and except to a scheme other than http(s)
+or a URL with `user:pass@` (both fail, not retried). `Referer` is never sent on a redirect, and once a
 redirect leaves the original host and its subdomains, headers filled from a secret are dropped,
 as Go drops `Authorization` and `Cookie`; on the original site, a header is also dropped on a
 redirect to a host one of its secrets' `_DOMAINS` lists excludes. Headers with literal values follow
@@ -214,7 +223,8 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
   its `StartToCloseTimeout`. No header, or more time than `HTTP_CONNECTOR_MAX_DURATION_MINUTES`,
   means the maximum. A timeout under one attempt (`HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS`, 60s by
   default) + 10s is rejected at once (`BAD_REQUEST`). Cancelling the caller's workflow cancels the
-  activity.
+  activity, which ends Canceled: `Request` heartbeats while the request runs (no `HeartbeatTimeout`,
+  so the SDK sends one at most every 30s), which is how it learns of the cancel.
 - **Never put a secret in the request.** The variable holds only the key; the request names it in a
   header or query parameter value, and the Outbound Connector replaces each
   `HTTP_CONNECTOR_SECRET_[A-Z0-9_]+` in place: `"Authorization": "HTTP_CONNECTOR_SECRET_X"` is sent
@@ -230,7 +240,7 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
   maximum). Give the
   operation a short timeout when trying things out.
 - **The rate-limit cache is per Outbound Connector process and in memory.** A 429 holds back every request with the
-  same key (URL plus the names of the secret variables the request names, else `anon`) for the
+  same key (method and URL plus the names of the secret variables the request names, else `anon`) for the
   window, or the 429's `Retry-After` if shorter, without sending them. Restarting the Outbound Connector clears it; several Outbound Connector
   processes each probe on their own.
 - **`HTTP_CONNECTOR_ALLOWED_DOMAINS` is required**; the Outbound Connector won't start without it. With
@@ -238,10 +248,15 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
   if that matters where it runs. The list checks the request's URL and
   every followed redirect: a redirect to a host not on it isn't followed, and fails, not retried,
   naming the host. It checks names, not the addresses they resolve to.
-- **Body limit 2 MiB**, and the response must fit Temporal's payload limit (2 MB by default).
-  Bodies are text: a 2xx whose body isn't UTF-8 fails, non-retryably, with a message saying the
-  server received the request (status and headers in the detail, no body); another status keeps its
-  own result without the body.
+- **The response must fit Temporal's payload limit once encoded** (`maxResultBytes`, 2 MiB less
+  64 KiB): JSON writes each `<`, `>` and `&` as six bytes, so about 1 MB of HTML can be too much,
+  and headers count. A body over 2 MiB isn't read at all. A 2xx too large fails, non-retryably, with
+  a message saying the server received the request (status in the detail, no body; no headers if
+  they alone are too large); another status keeps its own result without the body. Bodies are text: a
+  2xx whose body isn't UTF-8 fails the same way. There is no limit of the connector's own on the
+  request body, but the caller's input must fit Temporal's payload limit too.
+- **A caller's `Accept-Encoding` is never sent**: Go then asks for gzip itself and decompresses the
+  response, so the body comes back as text.
 
 ## Check it is working
 
@@ -285,7 +300,8 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
 There are no custom error types. Every failure is an `ApplicationError` with an empty `Type`;
 callers find it with `errors.As` and tell failures apart with Temporal's own classification:
 
-- the `HandlerError` type: `BAD_REQUEST` for a request rejected at start, with no activity;
+- the `HandlerError` type: `BAD_REQUEST` for a request rejected at start, with no activity; its
+  message is the reason (`handler error (BAD_REQUEST): <reason>`), which the Outbound Connector also logs;
 - `NonRetryable()`; a retryable failure is retried until shortly before the caller's timeout, then
   the caller gets the last failure (directly, or as a `TimeoutError`'s cause);
 - the HTTP status in the error's one detail, always a `RequestOutput`: the response, redacted, or
@@ -294,8 +310,8 @@ callers find it with `errors.As` and tell failures apart with Temporal's own cla
 
 | Failure | Retried | `statusCode` |
 |---|---|---|
-| Can't be made: bad URL, a caller timeout under one attempt + 10s, a host not in the allowed domains, a secret whose `_DOMAINS` list doesn't hold the host, invalid header name or value, two header names differing only in case, a named secret variable unset or empty (or a `_DOMAINS` list named as one). Caught at start: `BAD_REQUEST` handler error with this as its cause, no activity. | No (`NonRetryable`) | 0 |
-| A status resending won't change: 4xx not listed below, 501, 505, 511, an unfollowed 3xx (including https → http), any other non-2xx; a redirect to a host not in the allowed domains (message `redirected to "<host>", which is not on the Outbound Connector's list of allowed domains`, detail the 3xx with its `Location`). | No (`NonRetryable`) | the status |
+| Can't be made: bad URL, a caller timeout under one attempt + 10s, a host not in the allowed domains, a secret whose `_DOMAINS` list doesn't hold the host, invalid header name or value, two header names differing only in case, a named secret variable unset or empty (or a `_DOMAINS` list named as one). A `Host`, `Content-Length` or `Transfer-Encoding` header that would be changed; an IP host followed by a dot. Caught at start: `BAD_REQUEST` handler error with this as its message and cause, no activity. | No (`NonRetryable`) | 0 |
+| A status resending won't change: 4xx not listed below, 501, 505, 511, an unfollowed 3xx (including https → http), any other non-2xx; a redirect to a host not in the allowed domains (message `redirected to "<host>", which is not on the Outbound Connector's list of allowed domains`, detail the 3xx with its `Location`); a redirect to a scheme other than http(s) or to a URL with a user name or password. | No (`NonRetryable`) | the status |
 | A body over 2 MiB, or a 2xx whose body isn't UTF-8 (message: the server received the request). | No (`NonRetryable`) | the status, no body |
 | A TLS certificate that doesn't verify. | No (`NonRetryable`) | 0 |
 | 408, 409, 420, 421, 423, 424, 425, other 5xx. | Backoff 5s×3 up to 5m (5s, 15s, 45s, 2m15s, 5m, …) | the status |
@@ -371,17 +387,21 @@ go test -short ./...                                           # skip the end-to
   `Validate`, `CheckDomain`, `ScheduleToClose`, `MaxDuration`, `ActivityOptions`, `RateLimitKey`,
   `InvalidRequestError`, `SecretEnvPrefix`, `SecretDomainsSuffix`, `CheckSecretDomains`, `ConfigFrom`, `RateLimitMinutesEnvVar`, `MaxDurationEnvVar`, `AttemptTimeoutEnvVar`, `AllowRedirectsEnvVar` and `DisableAllowlist` are
   exported on purpose, though only the package uses them: they are
-  the Outbound Connector's API for code that registers or calls it differently (such as
-  nexus-connector-openapi). Don't unexport them.
+  the Outbound Connector's API for code that registers or calls the connector its own way. Don't
+  unexport them.
 - The callers' API: `httpcaller.Plugin(endpoint) worker.Plugin` (panics on an empty endpoint),
   `httpcaller.Endpoint(workflow.Context)`, `httpcaller.Request(workflow.Context, httpapi.RequestInput,
   workflow.NexusOperationOptions)`; `httpclient.ForWorkflow(workflow.Context)`,
   `httpclient.ForActivity(context.Context)`, `httpclient.New(client.Client, endpoint)`, each an
   `*http.Client`. Keep the drop-in's checks before anything starts (UTF-8 body; `Authorization`
   naming a secret, basic auth decoded to `Basic user:NAME`), and its `ForActivity` operation IDs
-  (workflow run + activity ID + the request's sequence in the attempt, with conflict policy
-  USE_EXISTING and reuse policy REJECT_DUPLICATE, rejoining a closed one through
-  `GetNexusOperationHandle`): a retried activity must never resend.
+  (workflow run + activity ID + the activity's `ScheduledTime` + a hash of the request + how many
+  times the attempt has made that request, with conflict policy USE_EXISTING and reuse policy
+  ALLOW_DUPLICATE_FAILED_ONLY, rejoining a closed successful one through `GetNexusOperationHandle`):
+  a retried activity must never resend a request that got through, must send again one whose
+  operation failed, and must never get another request's response. `operationDeadline` and
+  `cancelOnContextEnd` keep the operation running when an attempt times out or the worker stops,
+  so the retry can rejoin it.
 - `HTTPActivities.Register(w)` registers the Nexus service and the `Request`
   activity (`RegisterActivityWithOptions`). It uses the one `HTTPActivities` it is called on for
   everything it registers, so one rate-limit cache is shared; `nexushost` logs `Report` from that
@@ -415,13 +435,14 @@ request through the code.
   - `http.go`: `Config` and `New(cfg, env)`; `HTTPActivities` is the `connector.Instance`:
     `Register(w)`, which builds the Nexus operation inline, `Wait` and `Close` (both nothing); `Send`, one HTTP attempt that needs no
     Temporal context (its logger is the activity's or the Nexus operation's, else slog's default);
-    the `Request` activity, which is just `Send`; `ApplyStatus`, which turns a response's status into the result (clears or marks the
+    the `Request` activity, which is `Send` while heartbeating every `heartbeatInterval`, returning a
+    `CanceledError` when its context is cancelled (unless the worker is stopping); `ApplyStatus`, which turns a response's status into the result (clears or marks the
     rate-limit key, builds the error) and which a library caller also calls to remap a 2xx
     whose body says otherwise, in any context, so keep every status decision in it;
     `categorizeError()` (status → an unexported `failureKind`: final, retry, or rate-limited).
   - `redact.go`: `redact` and `redactResponse`.
-  - The operation validates first (`build` with `a.env`, as `Validate` does, then `CheckDomain`, then `ScheduleToClose` from
-    the `operation-timeout` header) and returns a `BadRequest` handler error (cause: a
+  - The operation validates first (`checkStart`: `build` with `a.env`, as `Validate` does, then `CheckDomain`, then `CheckSecretDomains`, then `ScheduleToClose` from
+    the `operation-timeout` header) and returns a `BadRequest` handler error (message: the reason, redacted, also logged; cause: a
     non-retryable ApplicationError from `InvalidRequestError`, with an empty `RequestOutput` detail) without starting an activity. Otherwise it starts
     `Request` with `ActivityOptions(id, total)`. Activity ID is `"http-" + Nexus request ID`, so a
     retried Nexus start reaches the same activity.
@@ -436,9 +457,9 @@ request through the code.
     `basicCredentials` encoded; then `httpguts` validation). `fillSecrets` first refuses a misspelled name (`CheckSecretNames`:
     the prefix in any letter case with a name that isn't `A-Z`, `0-9` and `_`), then reads each name with
     `secretEnv`, from `a.env` through `lookupSecret`. Also `secretHeaders` (the canonical names of
-    headers that name a secret), `Validate`, `RateLimitKey` (URL + the names `requestSecretVars`
+    headers that name a secret), `Validate`, `RateLimitKey` (method + URL + the names `requestSecretVars`
     finds, after the user of a plain basic `Authorization`, `basicUser`), `secrets(req)`.
-  - `errors.go`: `failureKind`, `InvalidRequestError` (exported, used by nexus-connector-openapi),
+  - `errors.go`: `failureKind`, `InvalidRequestError` (exported, for code that calls the connector its own way),
     and the constructors, each with an empty Type and exactly one `RequestOutput` detail:
     `finalError` is NonRetryable; `retryableError` leaves the delay to the retry policy;
     `rateLimitedError` sets `NextRetryDelay` to the rest of the window, or a 429's shorter
@@ -461,7 +482,7 @@ request through the code.
     queue time is already subtracted.
   - `ratelimiter.go`: the `limiter`, owned by `HTTPActivities`. A 429 marks the key; while marked,
     `Send` fails without sending, with `NextRetryDelay`; a 2xx clears it; `mark` evicts expired
-    entries. It takes an explicit `now`. `retryAfter` reads a 429's `Retry-After` (seconds or an
+    entries, and holds at most `maxLimiterKeys` (10,000), dropping the key whose wait ends first. It takes an explicit `now`. `retryAfter` reads a 429's `Retry-After` (seconds or an
     HTTP date) and returns it if shorter than the window, else the window; `mark` holds the key
     that long. The window is `Config.RateLimitWindow`, read by `setup` with `settings.Minutes`
     (default 5m).
@@ -486,8 +507,9 @@ request through the code.
     `http.ErrUseLastResponse` for every redirect, so the 3xx becomes a non-retryable error with its
     response. On, it is Go's default policy (10 redirects, re-enforced since setting `CheckRedirect`
     drops it) except that it doesn't follow https → http (`http.ErrUseLastResponse`); refuses a hop
-    to a host `allowedHost` rejects with a `redirectNotAllowedError`, which `Send` turns into
-    a non-retryable error naming the host, with the 3xx's status and headers in its detail;
+    to a host `allowedHost` rejects with a `redirectNotAllowedError`, and one to a scheme other
+    than http(s) or a URL with userinfo with a `redirectRefusedError`, which `Send` turns into
+    a non-retryable error, with the 3xx's status and headers in its detail;
     deletes `Referer` (Go sets it to the previous URL, query key included); and, once `leftSite`
     (any hop not the original host or a subdomain of it, sticky as in Go), deletes every header from
     `secretHeaders`. Go itself drops `Authorization` and `Cookie` there. Keep the two conditions
@@ -506,8 +528,10 @@ request through the code.
 - `httpclient/` — `ForWorkflow` (`workflowTransport`: `workflow.NewNexusClient`), `ForActivity` and
   `New` (`clientTransport`: a standalone Nexus operation; `activityIDs` numbers an attempt's
   requests, shared by every client in it, cleared when the activity's context ends); `toInput`,
-  `authorization` and `result`. The client's `CheckRedirect` returns `http.ErrUseLastResponse`:
-  the connector follows redirects.
+  `authorization` and `result`; `ActivityError`. The client's `CheckRedirect` returns
+  `http.ErrUseLastResponse`: the connector follows redirects. `workflowTransport` refuses an input
+  over `maxInputBytes` once encoded (else the workflow task fails for ever) and turns the SDK's
+  wrong-coroutine panic into one that names the client.
 - `cmd/outbound` — the Outbound Connector's process: `nexushost.Main(httpconnector.Connector{})`.
   `nexushost` loads `Program(conn)` (reporting every problem at once, with the Temporal connection),
   calls `New`, logs `Report`, waits for the payload codec (`ErrStopped` means interrupted: stop
@@ -559,7 +583,9 @@ See [docs/testing.md](docs/testing.md) for how to run the test workflow and the 
   `nexushost.Program(Connector{})`. `TestReadSecretDomains_SecretWithScheme` covers the startup
   check on a secret holding `Bearer `/`Basic `.
 - `httpconnector/httpclient/` — `toInput`, `authorization`, `result`, and a refused request failing
-  before anything starts (`New` with a nil client).
+  before anything starts (`New` with a nil client); `activityOperationDeadline`, `ActivityError`;
+  and `ForWorkflow` in the SDK's test workflow environment (a request too large once encoded, a
+  client shared across coroutines).
 - `nexus-connector-shared/` — its own tests, including `settings/nobypass_test.go`, which parses
   every non-test Go file and fails on a direct environment read outside `settings/env.go`, and the
   setup page's generic tests (local only, bad requests, the profile file, external variables).
@@ -580,7 +606,10 @@ See [docs/testing.md](docs/testing.md) for how to run the test workflow and the 
   (`worker.NewWorkflowReplayerWithOptions` with the plugin), runs an activity calling
   `httpclient.ForActivity` twice whose first attempt fails (a counting server shows each request
   sent once, the retry getting the first attempt's responses), and calls `httpclient.New` from
-  plain Go (200, a 404 as a response, a host not allowed as an error). It sets the allowed domains to
+  plain Go (200, a 404 as a response, a host not allowed as an error). It also checks that a
+  `ForWorkflow` request too large once encoded fails in the workflow instead of wedging it, and that
+  an activity returning `httpclient.ActivityError(err)` for a refused request isn't retried while
+  one returning `err` is. It sets the allowed domains to
   `127.0.0.1`. `startDevServer` does the setup both tests share. `TestEndToEnd_EncryptedRequest`
   gives the Outbound Connector's client `temporalclient.Options` with `codectest.Server` (an
   `httptest` server for the demo codec) and the caller `codectest.WithDemoCodec`, then checks with

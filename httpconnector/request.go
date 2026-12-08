@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
@@ -94,6 +95,12 @@ func parseURL(rawURL string) (*url.URL, error) {
 	if u.Host == "" {
 		return nil, fmt.Errorf("invalid URL %q: it has no host", rawURL)
 	}
+	// An IP address with a trailing dot, such as "10.0.0.5.", matches the allowlist as the address,
+	// but is looked up as a name, which fails as a network error, retried until the caller's
+	// timeout. Caught here, it fails at once. A name with one, such as "example.com.", resolves.
+	if h, ok := strings.CutSuffix(u.Hostname(), "."); ok && isIP(h) {
+		return nil, fmt.Errorf("invalid URL %q: its host is an IP address followed by a dot; write it without the dot", rawURL)
+	}
 	if u.User != nil {
 		// The input, and so workflow history, holds the URL, and Go's client would send it as basic
 		// auth. The error shows the URL without the password.
@@ -104,24 +111,38 @@ func parseURL(rawURL string) (*url.URL, error) {
 	if _, err := asciiHost(u.Hostname()); err != nil {
 		return nil, fmt.Errorf("invalid URL %q: its host isn't a valid internationalized domain name: %w", rawURL, err)
 	}
+	// Caught here, it fails at once; at dial time it would be a network error, retried until the
+	// caller's timeout.
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return nil, fmt.Errorf("invalid URL %q: the port must be from 1 to 65535", rawURL)
+		}
+	}
 	return u, nil
 }
 
 // setQuery adds req's query parameters to u's, with every secret name in their values replaced by
-// the secret (see fillSecrets).
+// the secret (see fillSecrets). They are appended after the URL's own query, which is left exactly
+// as the caller wrote it: decoding and re-encoding it would drop what Go can't parse (a pair with
+// ";" or a bad escape), reorder it, and change its escaping, breaking signed URLs. A name already
+// in the URL gets one more value.
 func setQuery(u *url.URL, env settings.Env, req httpapi.RequestInput) error {
-	if req.QueryParams == nil {
+	if req.QueryParams == nil || len(req.QueryParams.AdditionalProperties) == 0 {
 		return nil
 	}
-	q := u.Query()
+	extra := url.Values{}
 	for k, v := range req.QueryParams.AdditionalProperties {
 		filled, err := fillSecrets(env, v)
 		if err != nil {
 			return err
 		}
-		q.Set(k, filled)
+		extra.Set(k, filled)
 	}
-	u.RawQuery = q.Encode()
+	if u.RawQuery == "" {
+		u.RawQuery = extra.Encode()
+	} else {
+		u.RawQuery += "&" + extra.Encode()
+	}
 	return nil
 }
 
@@ -136,6 +157,16 @@ func setHeaders(httpReq *http.Request, env settings.Env, req httpapi.RequestInpu
 			return err
 		}
 		for k, v := range req.Headers.AdditionalProperties {
+			// Go asks for gzip and decompresses the response only when it sets Accept-Encoding itself.
+			// With the caller's, the body would arrive compressed, fail the text check, and the
+			// request, already received, would fail for good. Bodies are returned as text, so the
+			// caller gets the same response either way.
+			if http.CanonicalHeaderKey(k) == "Accept-Encoding" {
+				continue
+			}
+			if err := checkFramingHeader(httpReq, k, v); err != nil {
+				return err
+			}
 			filled, err := fillHeader(env, k, v)
 			if err != nil {
 				return err
@@ -144,6 +175,28 @@ func setHeaders(httpReq *http.Request, env settings.Env, req httpapi.RequestInpu
 		}
 	}
 	return checkHeaderSyntax(httpReq.Header)
+}
+
+// checkFramingHeader refuses header name with value v if it is one Go sets itself from the request
+// and doesn't send as given, so the request would silently differ from the caller's: Host (Go sends
+// the URL's host), Content-Length (the body's length) and Transfer-Encoding (Go sends the body with a
+// Content-Length). A Host or Content-Length that matches what is sent anyway is accepted. The error
+// never quotes the value.
+func checkFramingHeader(httpReq *http.Request, name, v string) error {
+	switch http.CanonicalHeaderKey(name) {
+	case "Host":
+		if !strings.EqualFold(v, httpReq.URL.Host) {
+			return fmt.Errorf("header %q differs from the URL's host, and the URL's is the one sent: put the host in the URL", name)
+		}
+	case "Content-Length":
+		if v != strconv.FormatInt(httpReq.ContentLength, 10) {
+			return fmt.Errorf("header %q doesn't match the body's length, %d bytes, which is the one sent: leave it out", name, httpReq.ContentLength)
+		}
+	case "Transfer-Encoding":
+		return fmt.Errorf("header %q can't be set: the body is sent with a Content-Length; leave it out", name)
+	default: // any other header is sent as given
+	}
+	return nil
 }
 
 // fillHeader is the value to send for header name with value v: every secret name in v replaced by
@@ -319,9 +372,11 @@ func value(p *string) string {
 	return *p
 }
 
-// RateLimitKey identifies a rate-limit bucket: the URL plus who is calling. The caller is the secret
-// variables the request names, by name (never value), else "anon"; for the plain basic form, "Basic
-// user:NAME", the user comes first, so users who share a secret are rate limited apart.
+// RateLimitKey identifies a rate-limit bucket: the method and URL plus who is calling. The method
+// is in it because APIs often limit writes apart from reads on the same URL, so a 429 for a POST
+// doesn't hold back the GETs. The caller is the secret variables the request names, by name (never
+// value), else "anon"; for the plain basic form, "Basic user:NAME", the user comes first, so users
+// who share a secret are rate limited apart.
 func RateLimitKey(req httpapi.RequestInput) string {
 	identity := strings.Join(requestSecretVars(req), ",")
 	if identity == "" {
@@ -330,7 +385,7 @@ func RateLimitKey(req httpapi.RequestInput) string {
 	if user := basicUser(req); user != "" {
 		identity = user + "@" + identity
 	}
-	return req.URL + "|" + identity
+	return string(req.MethodOrDefault()) + " " + req.URL + "|" + identity
 }
 
 // basicUser is the user in req's Authorization header if it has the plain basic form (see

@@ -179,7 +179,7 @@ func TestValidate_ListIsNotASecret(t *testing.T) {
 }
 
 // Request itself refuses a secret its host may not be sent, without sending anything, as a
-// non-retryable error: the path a library caller such as nexus-connector-openapi takes.
+// non-retryable error: the path a library caller that calls Send or Request its own way takes.
 func TestRequest_SecretNotSentToOtherHost(t *testing.T) {
 	t.Setenv(testSecretVar, "s3cr3t")
 	srv, hits := countingServer(t, http.StatusOK, "ok")
@@ -251,6 +251,29 @@ func TestParseDomains_SaysWhatIsWrong(t *testing.T) {
 	// The allowlist holds no secrets, so it quotes the entry, with the same reason.
 	_, err := ParseDomains(AllowedDomainsEnvVar, "https://api.example.com", true)
 	require.ErrorContains(t, err, `"https://api.example.com" isn't a domain: it has a scheme`)
+}
+
+// Entries no host can match are refused: the unspecified addresses and labels starting or ending
+// with a hyphen. Every bad entry is reported in one error.
+func TestParseDomains_RefusesNonHostsAndReportsAll(t *testing.T) {
+	for entry, want := range map[string]string{
+		"0.0.0.0":        "is the unspecified address 0.0.0.0",
+		"::":             "is an IPv6 address",
+		"-bad-.example":  "starts or ends with a hyphen",
+		"api.-x.example": "starts or ends with a hyphen",
+		"api.x-.example": "starts or ends with a hyphen",
+	} {
+		_, err := ParseDomains(AllowedDomainsEnvVar, "ok.example, "+entry, true)
+		require.ErrorContains(t, err, want, entry)
+	}
+	domains, err := ParseDomains(AllowedDomainsEnvVar, "xn--bcher-kva.example, a-b.example, 10.0.0.5", true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"xn--bcher-kva.example", "a-b.example", "10.0.0.5"}, domains)
+
+	_, err = ParseDomains(AllowedDomainsEnvVar, "ok.example, 0.0.0.0, -bad-.example, https://x.example", true)
+	for _, entry := range []string{`"0.0.0.0"`, `"-bad-.example"`, `"https://x.example"`} {
+		require.ErrorContains(t, err, entry+" isn't a domain")
+	}
 }
 
 // _DOMAIN for _DOMAINS is reported as a misspelling, not as a secret needing a list of its own.
@@ -347,4 +370,21 @@ func TestReadSecretDomains_NameNotUpperCase(t *testing.T) {
 		`HTTP_CONNECTOR_SECRET_JIRA-KEY: after HTTP_CONNECTOR_SECRET_, a secret's name may use only A-Z, 0-9 and _, so a request can name it; rename it`+"\n"+
 			`HTTP_CONNECTOR_SECRET_Stripe: after HTTP_CONNECTOR_SECRET_, a secret's name may use only A-Z, 0-9 and _, so a request can name it; rename it`)
 	require.NotContains(t, err.Error(), "never_shown")
+}
+
+// A secret with spaces around it or a control character in it, often from a file with a trailing
+// newline, stops startup: no header can carry it.
+func TestReadSecretDomains_SecretWithWhitespaceOrControl(t *testing.T) {
+	for v, want := range map[string]string{
+		"sk_live_x\n":  "starts or ends with a space or line break",
+		" sk_live_x":   "starts or ends with a space or line break",
+		"   ":          "starts or ends with a space or line break",
+		"sk_live\tx":   "holds a control character",
+		"bearer\tsk_x": "holds a control character",
+		"sk\x00live":   "holds a control character",
+	} {
+		_, err := ReadSecretDomains([]string{"HTTP_CONNECTOR_SECRET_X=" + v, "HTTP_CONNECTOR_SECRET_X_DOMAINS=example.com"})
+		require.ErrorContains(t, err, "HTTP_CONNECTOR_SECRET_X "+want, "%q", v)
+		require.NotContains(t, err.Error(), "sk_live", "names the variable, never the value")
+	}
 }

@@ -1,6 +1,7 @@
 package httpconnector
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -56,4 +57,24 @@ func TestLimiterMarkEvictsExpired(t *testing.T) {
 	l.mark("c", base.Add(time.Minute), l.ttl) // a has expired; b hasn't
 	require.Len(t, l.until, 2)
 	require.Equal(t, 30*time.Second, l.remaining("b", base.Add(time.Minute)))
+}
+
+// The cache holds at most maxLimiterKeys keys: once full, a new key drops the one whose wait ends
+// first, and re-marking a key already held drops none.
+func TestLimiterIsBounded(t *testing.T) {
+	l := newLimiter(time.Hour)
+	base := time.Unix(1000, 0)
+	for i := range maxLimiterKeys { // filled directly: marking each would scan the cache each time
+		l.until[fmt.Sprint(i)] = base.Add(time.Minute + time.Duration(i)*time.Millisecond)
+	}
+
+	now := base.Add(maxLimiterKeys * time.Millisecond)
+	l.mark("5", now, time.Minute)
+	require.Len(t, l.until, maxLimiterKeys, "re-marking a key drops none")
+
+	l.mark("new", now, time.Minute)
+	require.Len(t, l.until, maxLimiterKeys)
+	require.Zero(t, l.remaining("0", now), "the key ending first was dropped")
+	require.Positive(t, l.remaining("1", now))
+	require.Positive(t, l.remaining("new", now))
 }

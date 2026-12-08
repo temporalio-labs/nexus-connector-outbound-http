@@ -2,6 +2,7 @@ package httpconnector
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -47,8 +48,8 @@ func (Connector) New(vals *settings.Values, env settings.Env) (connector.Instanc
 }
 
 // ConfigFrom is the HTTP connector's configuration in vals, which a host loaded with Connector's
-// settings (such as nexushost.Program(Connector{}).Load). Code that runs the connector its own way,
-// such as nexus-connector-openapi, passes it to New.
+// settings (such as nexushost.Program(Connector{}).Load). A library caller that registers or calls
+// the connector its own way passes it to New.
 func ConfigFrom(vals *settings.Values) Config {
 	return Config{
 		AllowedDomains:  allowedDomainsSetting.From(vals),
@@ -129,13 +130,13 @@ var attemptTimeoutSetting = settings.Define(settings.Variable{
 	Default: "60",
 	Help: "How long one attempt may take, in whole seconds, at least 10. Each HTTP request times out 5 seconds " +
 		"sooner, so it fails with the Outbound Connector's own retryable error before the attempt times out. A caller's " +
-		"Nexus operation needs at least this plus 10 seconds.",
+		"Nexus operation needs more than this plus 10 seconds: what it has left when the request arrives must be at least that.",
 }, parseAttemptTimeout)
 
 var rateLimitSetting = settings.Define(settings.Variable{
 	Name:    RateLimitMinutesEnvVar,
 	Default: "5",
-	Help: "How long a rate-limit key (the URL plus who is calling) is held back after a 429 response, in whole " +
+	Help: "How long a rate-limit key (the method and URL plus who is calling) is held back after a 429 response, in whole " +
 		"minutes, at least 1. Until then, requests with that key fail without being sent, and retry when it ends. A " +
 		"`Retry-After` header on the 429 that asks for less time is used instead.",
 }, settings.Minutes(RateLimitMinutesEnvVar, defaultRateLimitWindow))
@@ -200,7 +201,8 @@ func parseAttemptTimeout(v string) (time.Duration, error) {
 		return DefaultAttemptTimeout, nil
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil || time.Duration(n)*time.Second < MinAttemptTimeout {
+	// The upper bound keeps the multiplication below from overflowing into a nonsense duration.
+	if err != nil || n > math.MaxInt64/int(time.Second) || time.Duration(n)*time.Second < MinAttemptTimeout {
 		return 0, fmt.Errorf("%s must be a whole number of seconds, at least %d; got %q",
 			AttemptTimeoutEnvVar, int(MinAttemptTimeout/time.Second), v)
 	}

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
 )
@@ -94,6 +95,14 @@ func ReadSecretDomains(environ []string) (map[string][]string, error) {
 // a space then text with no space, such as "token ghp_x", is refused too, or it would be sent as
 // "Bearer token ghp_x". The error names the variable, never its value.
 func checkNoScheme(name, v string) error {
+	// A key never has spaces around it or control characters in it, and a header can't carry them:
+	// such a value, often from a file with a trailing newline, would fail every request that names it.
+	if v != strings.TrimSpace(v) {
+		return fmt.Errorf("%s starts or ends with a space or line break: it should hold only the key", name)
+	}
+	if strings.ContainsFunc(v, unicode.IsControl) {
+		return fmt.Errorf("%s holds a control character, such as a tab or line break: it should hold only the key", name)
+	}
 	for _, scheme := range []string{"Bearer ", "Basic "} {
 		if len(v) >= len(scheme) && strings.EqualFold(v[:len(scheme)], scheme) {
 			return fmt.Errorf("%s starts with %q: it should hold only the key; the Outbound Connector adds the scheme", name, scheme)

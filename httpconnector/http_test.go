@@ -1,6 +1,7 @@
 package httpconnector
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -468,9 +469,10 @@ func TestRequest_429RetryAfter(t *testing.T) {
 			_, err := runRequest(t, a, req)
 			ae := appErr(t, err)
 			requireKind(t, kindRateLimited, ae)
-			// An HTTP date has whole seconds, so it can come out up to a second short.
-			require.InDelta(t, tc.want, ae.NextRetryDelay(), float64(time.Second))
-			require.InDelta(t, tc.want, a.lim.remaining(RateLimitKey(req), time.Now()), float64(time.Second))
+			// An HTTP date has whole seconds, so it can come out up to a second short, plus the
+			// moments the test takes between building the date and checking.
+			require.InDelta(t, tc.want, ae.NextRetryDelay(), float64(2*time.Second))
+			require.InDelta(t, tc.want, a.lim.remaining(RateLimitKey(req), time.Now()), float64(2*time.Second))
 		})
 	}
 }
@@ -644,15 +646,15 @@ func TestApplyStatus_RemappedNonRetryable(t *testing.T) {
 	require.True(t, ae.NonRetryable())
 }
 
-// The rate-limit key is the URL plus the secret variables the request names, by name, sorted, once
+// The rate-limit key is the method and URL plus the secret variables the request names, by name, sorted, once
 // each, wherever they are, after the user for plain basic auth; else anon.
 func TestRateLimitKey(t *testing.T) {
-	require.Equal(t, "https://x.test|anon", RateLimitKey(httpapi.RequestInput{URL: "https://x.test"}))
-	require.Equal(t, "https://x.test|bob@"+testSecretVar, RateLimitKey(httpapi.RequestInput{
+	require.Equal(t, "GET https://x.test|anon", RateLimitKey(httpapi.RequestInput{URL: "https://x.test"}))
+	require.Equal(t, "GET https://x.test|bob@"+testSecretVar, RateLimitKey(httpapi.RequestInput{
 		URL: "https://x.test", Headers: headers(map[string]string{"authorization": "Basic bob:" + testSecretVar}),
 	}))
-	require.Equal(t, "https://x.test|"+testSecretVar, RateLimitKey(httpapi.RequestInput{URL: "https://x.test", QueryParams: query("key", testSecretVar)}))
-	require.Equal(t, "https://x.test|"+SecretEnvPrefix+"OTHER,"+testSecretVar, RateLimitKey(httpapi.RequestInput{
+	require.Equal(t, "GET https://x.test|"+testSecretVar, RateLimitKey(httpapi.RequestInput{URL: "https://x.test", QueryParams: query("key", testSecretVar)}))
+	require.Equal(t, "GET https://x.test|"+SecretEnvPrefix+"OTHER,"+testSecretVar, RateLimitKey(httpapi.RequestInput{
 		URL:         "https://x.test",
 		Headers:     headers(map[string]string{"Authorization": testSecretVar, "X-Key": testSecretVar}),
 		QueryParams: query("key", SecretEnvPrefix+"OTHER"),
@@ -661,8 +663,10 @@ func TestRateLimitKey(t *testing.T) {
 	bob := RateLimitKey(httpapi.RequestInput{URL: "https://x.test", Headers: headers(map[string]string{"Authorization": "Basic bob:" + testSecretVar})})
 	require.NotEqual(t, alice, bob, "basic auth users of one secret are different callers")
 	require.NotContains(t, alice, "s3cr3t")
-	require.Equal(t, "https://x.test?key="+testSecretVar+"|anon", RateLimitKey(httpapi.RequestInput{URL: "https://x.test?key=" + testSecretVar, Body: new(testSecretVar)}),
+	require.Equal(t, "GET https://x.test?key="+testSecretVar+"|anon", RateLimitKey(httpapi.RequestInput{URL: "https://x.test?key=" + testSecretVar, Body: new(testSecretVar)}),
 		"the URL and body are never searched")
+	post := RateLimitKey(httpapi.RequestInput{URL: "https://x.test", Method: new(httpapi.RequestInputMethodPost)})
+	require.Equal(t, "POST https://x.test|anon", post, "a 429 for a POST doesn't hold back the GETs")
 }
 
 // An Authorization header that is only a secret variable's name is sent as "Bearer <value>",
@@ -872,16 +876,22 @@ func TestRequest_RedirectLimit(t *testing.T) {
 	require.Equal(t, int32(maxRedirects), hits.Load())
 }
 
-// A body of up to maxResponseBytes is returned; a longer one fails with a non-retryable
-// error, with the status but not the body, instead of being read into memory.
+// A body that fits in a result once encoded is returned. A longer one fails with a non-retryable
+// error, with the status but not the body: up to maxResponseBytes it is read and measured (see
+// checkResultSize); past it, it isn't read into memory at all.
 func TestRequest_ResponseSizeLimit(t *testing.T) {
 	for _, tc := range []struct {
 		size    int
-		wantErr bool
-	}{{maxResponseBytes, false}, {maxResponseBytes + 1, true}, {10 * maxResponseBytes, true}} {
+		wantMsg string // "" for success
+	}{
+		{maxResultBytes - 1000, ""},
+		{maxResponseBytes, "once encoded"},
+		{maxResponseBytes + 1, "over the Outbound Connector's 2 MiB limit"},
+		{10 * maxResponseBytes, "over the Outbound Connector's 2 MiB limit"},
+	} {
 		srv, _ := countingServer(t, 200, strings.Repeat("x", tc.size))
 		out, err := runRequest(t, newWithWindow(testWindow), httpapi.RequestInput{URL: srv.URL})
-		if !tc.wantErr {
+		if tc.wantMsg == "" {
 			require.NoError(t, err)
 			require.Len(t, out.Body, tc.size)
 			continue
@@ -889,7 +899,7 @@ func TestRequest_ResponseSizeLimit(t *testing.T) {
 		ae := appErr(t, err)
 		requireKind(t, kindFinal, ae)
 		require.True(t, ae.NonRetryable())
-		require.Equal(t, fmt.Sprintf("%s returned status 200, but its body is over the Outbound Connector's 2 MiB limit, so the response isn't returned", srv.URL), ae.Message())
+		require.Contains(t, ae.Message(), tc.wantMsg, tc.size)
 	}
 }
 
@@ -1212,4 +1222,105 @@ func TestRequest_ErrorStatusWithUnreadableBody(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Query parameters are appended to the URL's own query, which is sent exactly as written, so a
+// signed URL keeps its signature; a name already in the URL gets one more value.
+func TestBuild_QueryAppended(t *testing.T) {
+	for rawURL, want := range map[string]string{
+		"https://x.test/p":                  "tag=c",
+		"https://x.test/p?a=1;b=2&c=3":      "a=1;b=2&c=3&tag=c",
+		"https://x.test/p?sig=abc%zz&c=3":   "sig=abc%zz&c=3&tag=c",
+		"https://x.test/p?tag=a&tag=b":      "tag=a&tag=b&tag=c",
+		"https://x.test/p?z=1&flag&s=a%20b": "z=1&flag&s=a%20b&tag=c",
+	} {
+		req, err := build(context.Background(), settings.Map{}, httpapi.RequestInput{URL: rawURL, QueryParams: query("tag", "c")})
+		require.NoError(t, err, rawURL)
+		require.Equal(t, want, req.URL.RawQuery, rawURL)
+	}
+}
+
+// A port that can't be dialed is refused at once, not retried as a network error.
+func TestValidate_Port(t *testing.T) {
+	for _, rawURL := range []string{"https://x.test:0/", "https://x.test:65536/", "https://x.test:99999/"} {
+		_, err := build(context.Background(), settings.Map{}, httpapi.RequestInput{URL: rawURL})
+		require.ErrorContains(t, err, "the port must be from 1 to 65535", rawURL)
+	}
+	for _, rawURL := range []string{"https://x.test:1/", "https://x.test:65535/", "https://x.test/"} {
+		_, err := build(context.Background(), settings.Map{}, httpapi.RequestInput{URL: rawURL})
+		require.NoError(t, err, rawURL)
+	}
+}
+
+// A caller's Accept-Encoding isn't sent: Go then asks for gzip itself and decompresses the
+// response, so a gzip 2xx comes back as text instead of failing as not text.
+func TestRequest_CallerAcceptEncodingDropped(t *testing.T) {
+	var gotAE string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAE = r.Header.Get("Accept-Encoding")
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		_, _ = gz.Write([]byte("hello, text"))
+		_ = gz.Close()
+	}))
+	t.Cleanup(srv.Close)
+	out, err := runRequest(t, newWithWindow(testWindow), httpapi.RequestInput{
+		URL: srv.URL, Headers: headers(map[string]string{"Accept-Encoding": "gzip"}),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "hello, text", out.Body)
+	require.Equal(t, "gzip", gotAE, "Go's own Accept-Encoding")
+}
+
+// redact replaces a secret that is part of a longer one without exposing the rest of the longer
+// one, and catches the escaped forms endpoints echo a secret in.
+func TestRedact_OverlapsAndEchoForms(t *testing.T) {
+	require.Equal(t, "token=[REDACTED]", redact("token=abcdef123", []string{"abc", "abcdef123"}))
+	require.Equal(t, "token=[REDACTED]", redact("token=abcdef123", []string{"abcdef123", "abc"}))
+	secret := "E2E/S3cr3t+Key=42"
+	for echoed, s := range map[string]string{
+		"PHP/JS JSON":    `{"got":"E2E\/S3cr3t+Key=42"}`,
+		"html/template":  `<p>E2E/S3cr3t&#43;Key=42</p>`,
+		"lower-case hex": `key=E2E%2fS3cr3t%2bKey%3d42`,
+		"upper-case hex": `key=E2E%2FS3cr3t%2BKey%3D42`,
+		"as is":          `key=E2E/S3cr3t+Key=42`,
+	} {
+		require.NotContains(t, redact(s, []string{secret}), "S3cr3t", echoed)
+	}
+	require.Equal(t, "nothing to hide", redact("nothing to hide", []string{""}), "an empty secret redacts nothing")
+}
+
+// A response is measured as encoded: 400 KB of "<" is 2.4 MB of JSON, over Temporal's payload
+// limit. A 2xx then fails, not retried, saying the request was received, with the status but no
+// body; another status keeps its own result without the body.
+func TestRequest_ResultTooLargeOnceEncoded(t *testing.T) {
+	big := strings.Repeat("<", 400_000)
+
+	srv, _ := countingServer(t, http.StatusOK, big)
+	_, err := runRequest(t, newWithWindow(testWindow), httpapi.RequestInput{URL: srv.URL, Method: new(httpapi.RequestInputMethodPost)})
+	ae := appErr(t, err)
+	require.True(t, ae.NonRetryable(), "a write that was received isn't sent again")
+	require.Contains(t, ae.Message(), "received the request and answered with status 200")
+	require.Contains(t, ae.Message(), "once encoded")
+	var detail httpapi.RequestOutput
+	require.NoError(t, ae.Details(&detail))
+	require.Equal(t, int64(200), detail.StatusCode)
+	require.Empty(t, detail.Body)
+
+	srv, _ = countingServer(t, http.StatusNotFound, big)
+	_, err = runRequest(t, newWithWindow(testWindow), httpapi.RequestInput{URL: srv.URL})
+	ae = appErr(t, err)
+	require.True(t, ae.NonRetryable())
+	require.Contains(t, ae.Message(), "returned status 404")
+	require.NoError(t, ae.Details(&detail))
+	require.Equal(t, int64(404), detail.StatusCode)
+	require.Empty(t, detail.Body)
+	require.LessOrEqual(t, encodedSize(detail), maxResultBytes)
+}
+
+// A result whose encoding fails, as the generated MarshalJSON's validation can, counts as too
+// large, never as fitting.
+func TestEncodedSize_UnmeasurableIsTooLarge(t *testing.T) {
+	require.Greater(t, encodedSize(httpapi.RequestOutput{StatusCode: 1 << 60}), maxResultBytes)
+	require.Less(t, encodedSize(httpapi.RequestOutput{StatusCode: 200}), maxResultBytes)
 }

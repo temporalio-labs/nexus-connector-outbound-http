@@ -7,10 +7,12 @@ package httpconnector
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -102,22 +104,9 @@ func (a *HTTPActivities) Register(w worker.Registry) {
 			req httpapi.RequestInput,
 			opts temporalnexus.StartTemporalOperationOptions,
 		) (temporalnexus.TemporalOperationResult[httpapi.RequestOutput], error) {
-			_, err := build(ctx, a.env, req)
-			if err == nil {
-				err = a.CheckDomain(req.URL)
-			}
-			if err == nil {
-				err = a.CheckSecretDomains(req)
-			}
-			var total time.Duration
-			if err == nil {
-				total, err = a.ScheduleToClose(opts.Header.Get(nexus.HeaderOperationTimeout))
-			}
+			total, err := a.checkStart(ctx, req, opts.Header.Get(nexus.HeaderOperationTimeout))
 			if err != nil {
-				return temporalnexus.TemporalOperationResult[httpapi.RequestOutput]{}, &nexus.HandlerError{
-					Type:  nexus.HandlerErrorTypeBadRequest,
-					Cause: InvalidRequestError(err),
-				}
+				return temporalnexus.TemporalOperationResult[httpapi.RequestOutput]{}, err
 			}
 			return temporalnexus.StartActivity(ctx, nc, a.ActivityOptions("http-"+opts.RequestID, total), a.Request, req)
 		},
@@ -125,6 +114,40 @@ func (a *HTTPActivities) Register(w worker.Registry) {
 	svc.MustRegister(op)
 	w.RegisterNexusService(svc)
 	w.RegisterActivityWithOptions(a.Request, activity.RegisterOptions{})
+}
+
+// checkStart is what the request operation checks before it starts the activity: that req can be
+// made, its host is allowed, the secrets it names may go there, and the caller's Nexus operation,
+// with operationTimeout left (the operation-timeout header), has time for an attempt. It returns
+// how long the call may take, or a BadRequest handler error saying why not, which it also logs.
+//
+// The reason is the handler error's Message: it is what the caller sees, as "handler error
+// (BAD_REQUEST): <reason>". Its Cause, the same reason as a non-retryable ApplicationError, is
+// neither sent to the caller nor logged by the SDK. The reasons name variables, hosts and the
+// caller's own URL, never a secret's value; it is redacted anyway, as every other error text the
+// caller gets is, in case a reason ever quotes the request as built, with its secrets filled in.
+func (a *HTTPActivities) checkStart(ctx context.Context, req httpapi.RequestInput, operationTimeout string) (time.Duration, error) {
+	_, err := build(ctx, a.env, req)
+	if err == nil {
+		err = a.CheckDomain(req.URL)
+	}
+	if err == nil {
+		err = a.CheckSecretDomains(req)
+	}
+	var total time.Duration
+	if err == nil {
+		total, err = a.ScheduleToClose(operationTimeout)
+	}
+	if err != nil {
+		msg := redact(err.Error(), secrets(a.env, req))
+		loggerFor(ctx).Warn("Request rejected before starting it", "error", msg)
+		return 0, &nexus.HandlerError{
+			Type:    nexus.HandlerErrorTypeBadRequest,
+			Message: msg,
+			Cause:   InvalidRequestError(errors.New(msg)),
+		}
+	}
+	return total, nil
 }
 
 // Wait returns nil at once: the HTTP connector has nothing to wait for before it serves.
@@ -145,6 +168,12 @@ const (
 // maxResponseBytes is the largest response body Request reads. A larger one couldn't be
 // returned within Temporal's payload size limit (2 MB by default) anyway.
 const maxResponseBytes = 2 << 20
+
+// maxResultBytes is the most a response may take once encoded as JSON, the form Temporal stores it
+// in as the activity's result or an error's detail. Temporal refuses a payload over its size limit
+// (2 MiB by default), and the SDK reports that as a retryable error, so the request would be sent
+// again and again. The margin leaves room for the payload's metadata and a codec's overhead.
+const maxResultBytes = maxResponseBytes - 64<<10
 
 // logBodyBytes is how much of a response body that can't be returned is logged: the first bytes of
 // it quoted, with secrets redacted.
@@ -192,10 +221,54 @@ func categorizeError(status int) failureKind {
 	return kindFinal
 }
 
+// heartbeatInterval is how often Request heartbeats while Send runs. The SDK sends heartbeats to
+// the server at most every 30s when the activity has no HeartbeatTimeout, so cancellation reaches
+// the attempt within about that.
+var heartbeatInterval = 5 * time.Second
+
 // Request is the activity behind the request operation: Send, once per activity
 // attempt. The activity's retry policy and the errors' NextRetryDelay do the retrying.
+//
+// It heartbeats while Send runs: an activity learns that it was cancelled, such as when the
+// caller's workflow is cancelled, only from the server's answer to a heartbeat. Cancelled, the
+// activity's context ends, which stops the request, and Request returns a CanceledError, so the
+// activity ends Canceled rather than failed. ActivityOptions sets no HeartbeatTimeout: one would
+// fail an attempt whose heartbeats were delayed, such as by a blip in the connection to Temporal,
+// and its retry would send the request again while the first may still be in flight.
 func (a *HTTPActivities) Request(ctx context.Context, req httpapi.RequestInput) (httpapi.RequestOutput, error) {
-	return a.Send(ctx, req)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				activity.RecordHeartbeat(ctx)
+			}
+		}
+	}()
+	out, err := a.Send(ctx, req)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) && !workerStopping(ctx) {
+		return httpapi.RequestOutput{}, temporal.NewCanceledError()
+	}
+	return out, err
+}
+
+// workerStopping reports whether the worker running the activity with ctx is stopping, which also
+// ends the activity's context: the attempt then fails as it would have, and is retried, rather
+// than ending the activity as cancelled.
+func workerStopping(ctx context.Context) bool {
+	select {
+	case <-activity.GetWorkerStopChannel(ctx):
+		return true
+	default:
+		return false
+	}
 }
 
 // Send makes one HTTP attempt. It needs no Temporal context: an activity (Request) or a library
@@ -252,9 +325,11 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 			out.Headers = httpapi.RequestOutputHeaders{AdditionalProperties: resp.Header}
 			redactResponse(&out, secrets)
 		}
-		// A redirect away from the allowed domains won't be allowed on the next attempt either.
+		// A redirect away from the allowed domains, or one refused, won't be followed on the next
+		// attempt either.
 		var notAllowed *redirectNotAllowedError
-		if errors.As(err, &notAllowed) {
+		var refused *redirectRefusedError
+		if errors.As(err, &notAllowed) || errors.As(err, &refused) {
 			return httpapi.RequestOutput{}, finalError(redact(fmt.Sprintf("%s %v", req.URL, err), secrets), out)
 		}
 		if timedOut(err, start, a.requestTimeout()) {
@@ -288,10 +363,51 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 	if usable {
 		out.Body = redact(string(body), secrets)
 	}
+	if err := a.checkResultSize(logger, req, resp.StatusCode, &out); err != nil {
+		return httpapi.RequestOutput{}, err
+	}
 	if err := a.ApplyStatus(ctx, req, resp.StatusCode, out); err != nil {
 		return httpapi.RequestOutput{}, err
 	}
 	return out, nil
+}
+
+// checkResultSize makes sure out, the response to req with status, fits in a result once encoded.
+// The body is measured as encoded, not as read: JSON writes each <, > and & as a six-byte escape, so
+// an HTML page of 1 MB can take 6 MB. Headers count too. A response too large loses its body, and
+// its headers if it is still too large. A 2xx then fails, not retried, saying the request was
+// received, since sending it again would repeat whatever it did; another status keeps its own
+// result, without what was dropped.
+func (a *HTTPActivities) checkResultSize(logger log.Logger, req httpapi.RequestInput, status int, out *httpapi.RequestOutput) error {
+	size := encodedSize(*out)
+	if size <= maxResultBytes {
+		return nil
+	}
+	out.Body = ""
+	if encodedSize(*out) > maxResultBytes {
+		out.Headers = httpapi.RequestOutputHeaders{}
+	}
+	if status >= 200 && status < 300 {
+		a.lim.clear(RateLimitKey(req)) // the endpoint answered, so it isn't rate limiting
+		return finalError(fmt.Sprintf("%s received the request and answered with status %d, but the response is %d bytes once encoded, "+
+			"more than the %d a result can hold within Temporal's payload size limit, so it can't be returned",
+			req.URL, status, size, maxResultBytes), *out)
+	}
+	logger.Warn("Response is too large to return once encoded, so its body isn't returned", "target", req.URL,
+		"status", status, "encodedBytes", size, "limitBytes", maxResultBytes)
+	return nil
+}
+
+// encodedSize is how many bytes out takes encoded as JSON, as Temporal's default data converter
+// encodes it.
+func encodedSize(out httpapi.RequestOutput) int {
+	b, err := json.Marshal(out)
+	if err != nil {
+		// The generated MarshalJSON validates out, so it can fail. A result that can't be measured
+		// counts as too large, never as fitting.
+		return math.MaxInt
+	}
+	return len(b)
 }
 
 // ApplyStatus makes out, a response Send returned for req, count as if the endpoint had

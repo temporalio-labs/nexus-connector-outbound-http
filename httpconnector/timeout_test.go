@@ -22,6 +22,20 @@ func TestScheduleToClose_NamesAttemptTimeout(t *testing.T) {
 	require.NotContains(t, err.Error(), AttemptTimeoutEnvVar)
 }
 
+// An operation-timeout header of exactly one attempt + deadline.CallbackMargin is accepted, and a
+// millisecond less isn't. The header is the time the caller's operation has left when the request
+// reaches the Outbound Connector, so a caller timeout of exactly attempt + 10s always arrives a
+// little under it: callers need more than that (see docs/errors.md).
+func TestScheduleToClose_Boundary(t *testing.T) {
+	a := newWithWindow(testWindow)
+	total, err := a.ScheduleToClose("70s")
+	require.NoError(t, err)
+	require.Equal(t, DefaultAttemptTimeout, total)
+
+	_, err = a.ScheduleToClose("69999ms")
+	require.ErrorIs(t, err, deadline.ErrTooShort)
+}
+
 // Each attempt may take the attempt timeout; the whole call, scheduleToClose.
 func TestActivityOptions_Timeouts(t *testing.T) {
 	a := newWithWindow(testWindow)

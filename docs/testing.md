@@ -1,10 +1,17 @@
 # Testing
 
-Running the test workflow end to end, and running the unit and integration test suites.
+Running the test workflow end to end, and running the test suites.
+
+**This is a good place to get sample code.** [`testcaller/workflow.go`](../testcaller/workflow.go)
+calls the Outbound Connector every way a Go workflow can: `CallerWorkflow` through Nexus directly,
+and `DemoWorkflow` with the calling plugin (`httpcaller.Request`), the drop-in `http.Client`
+(`httpclient.ForWorkflow`) and Nexus directly. [`testcaller/worker`](../testcaller/worker) shows a
+worker with the calling plugin, and [`testcaller/e2e_test.go`](../testcaller/e2e_test.go) also calls
+the drop-in client from an activity and from plain Go.
 
 ## Test workflow
 
-The `testcaller/` directory holds `CallerWorkflow`, which runs in the `http-testcaller` namespace and calls the Outbound Connector through the Nexus endpoint, the way a real caller would, and `DemoWorkflow`, which makes one request each way a Go workflow can: the calling plugin (`httpcaller.Request`), the drop-in `http.Client` (`httpclient.ForWorkflow`) and Nexus directly. The worker has the calling plugin. Complete [Setup](setup.md) first (all three steps).
+The test workflows run in the `http-testcaller` namespace and call the Outbound Connector through the Nexus endpoint, the way a real caller would. Complete [Setup](setup.md) first (all three steps).
 
 ### 1. Start the test caller's worker
 
@@ -101,9 +108,4 @@ make ci                                                      # vet, workflowchec
 go test ./httpconnector -run TestRequest_429CachesKey -v # single test
 ```
 
-The test suites are:
-
-- **`httpconnector/`** runs `Request` in the SDK's activity test environment against local `httptest` servers. It covers GET and POST responses, status classification, retry delays, timeouts, the rate-limit cache, the secrets rule (in place, Bearer, Basic, never the URL or body), redirects, redaction, bodies that aren't text, and input validation. `settings_test.go` checks every environment variable's parsing and defaults, the startup check on secrets holding a scheme, and that `ConfigFrom` reads only the environment it is given.
-- **`httpconnector/httpclient/`** checks the drop-in client's conversion of a request, its refusal of a body that isn't text or an `Authorization` that doesn't name a secret (before anything starts), and how results become responses or errors.
-
-- **`testcaller/e2e_test.go`** starts a dev server with the `temporal` CLI, creates both namespaces and the endpoint, runs the Outbound Connector and the test caller in-process, and makes requests across the namespaces: a successful request, a 503 retried after 5 s, retries stopping before the caller's timeout, a non-retryable 404 with its response in the error details, a caller timeout too short for one attempt rejected at start, an invalid request, a domain not in the allowed list, a response body that isn't text, and the secrets rule (Bearer added, a name replaced in a header and a query parameter, Basic). `TestEndToEnd_CallingForms` runs `DemoWorkflow` (the plugin, the drop-in client and Nexus directly) and replays its history with `worker.NewWorkflowReplayer` to prove the drop-in is replay-safe, calls `httpclient.ForActivity` from an activity whose retry rejoins its first attempt's operations (a counting server shows each request sent once), and calls `httpclient.New` from plain Go. The dev server runs with `nexusoperation.enableStandalone=true` for the last two. `TestEndToEnd_EncryptedRequest` runs the Outbound Connector with a codec server and the test caller with the demo codec, and checks that the Nexus operation's and the activity's input and result, and a failed request's error details, are stored encrypted. All are skipped automatically if `temporal` is not on `PATH`, or when run with `-short`.
+`httpconnector/` has the unit tests. `testcaller/e2e_test.go` runs end to end against a dev server it starts with the `temporal` CLI; it is skipped if `temporal` isn't on your `PATH`, or with `-short`.

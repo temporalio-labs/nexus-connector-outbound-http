@@ -41,6 +41,17 @@ func (a *HTTPActivities) checkRedirect(secretHeaders map[string][]string) func(*
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("stopped after %d redirects", maxRedirects)
 		}
+		// The transport would fail these only when sending, as a retryable error, so a write the
+		// server already received would be sent again; refused here, they fail for good.
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			return &redirectRefusedError{reason: fmt.Sprintf("redirected to a %q URL; only http and https redirects are followed", req.URL.Scheme)}
+		}
+		// Go would send a Location's user name and password as basic auth: credentials chosen by the
+		// server, sent to a host of its choosing.
+		if req.URL.User != nil {
+			return &redirectRefusedError{reason: fmt.Sprintf("redirected to a URL with a user name or password in it (host %q), which isn't followed",
+				normalHost(req.URL.Hostname()))}
+		}
 		if via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
 			return http.ErrUseLastResponse
 		}
@@ -87,6 +98,14 @@ func (e *redirectNotAllowedError) Error() string {
 	return fmt.Sprintf("redirected to %q, which is not on the Outbound Connector's list of allowed domains (%s), so the redirect wasn't followed",
 		e.host, AllowedDomainsEnvVar)
 }
+
+// redirectRefusedError is checkRedirect's error for a redirect that can't be followed safely, such as
+// to a scheme other than http or https. Send turns it into a non-retryable error.
+type redirectRefusedError struct {
+	reason string
+}
+
+func (e *redirectRefusedError) Error() string { return e.reason }
 
 // secretAllowed reports whether the secret variable name may be sent to host: its _DOMAINS list
 // allows it. A variable without a list is sent nowhere.

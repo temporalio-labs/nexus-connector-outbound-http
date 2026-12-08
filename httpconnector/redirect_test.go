@@ -180,3 +180,33 @@ func TestRequest_BadLocationIsFinal(t *testing.T) {
 		require.Equal(t, int32(1), hits.Load())
 	}
 }
+
+// With redirects on, a redirect that can't be followed safely fails for good, so a write isn't
+// sent again: one to a scheme other than http or https (which the transport would fail as a
+// retryable error), and one whose Location has a user name or password (which Go would send as
+// basic auth). Neither target is called, and the password isn't in the message.
+func TestRequest_UnsafeRedirectIsFinal(t *testing.T) {
+	target, targetHits := countingServer(t, http.StatusOK, "ok")
+	withUser := strings.Replace(target.URL, "://", "://user:pa55word@", 1) + "/landing"
+	for location, want := range map[string]string{
+		"ftp://files.example/x": `redirected to a "ftp" URL; only http and https redirects are followed`,
+		withUser:                `redirected to a URL with a user name or password in it (host "127.0.0.1")`,
+	} {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}))
+		a := newWithWindow(testWindow)
+		a.allowRedirects = true
+		_, err := runRequest(t, a, httpapi.RequestInput{URL: srv.URL, Method: new(httpapi.RequestInputMethodPost), Body: new("x")})
+		srv.Close()
+		ae := appErr(t, err)
+		requireKind(t, kindFinal, ae)
+		require.Contains(t, ae.Message(), want, location)
+		require.NotContains(t, ae.Message(), "pa55word")
+		require.Equal(t, int32(1), hits.Load(), location)
+	}
+	require.Zero(t, targetHits.Load())
+}
