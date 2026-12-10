@@ -3,6 +3,14 @@
 
 # Outbound HTTP Connector
 
+> [!WARNING]
+> This project is experimental and may change without notice.
+>
+> - It may never become a long-term supported Temporal product. It may change drastically, or stop
+>   being maintained.
+> - There is no extra charge for the connector itself. On Temporal Cloud, the Actions it uses are
+>   billed at the standard rate.
+
 ## What are Nexus Connectors?
 
 A Nexus connector lets a Temporal workflow work with a system outside Temporal, such as a message
