@@ -99,11 +99,11 @@ the exported functions a wrapper uses.
 
 ## Documentation
 
+**Setup**
+
 There are a lot of options, because the connector is meant to be flexible and to fit many APIs and
 deployments. You can leave most of them at their defaults: getting started takes a namespace, a task
 queue, and the list of hosts it may call.
-
-**Setup**
 
 - [Setup](docs/setup.md): start Temporal, create the Nexus endpoint, run the connector, and connect
   to Temporal Cloud.

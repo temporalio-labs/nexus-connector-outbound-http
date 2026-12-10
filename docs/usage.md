@@ -71,7 +71,8 @@ A request that would send a key to a host not in its `_DOMAINS` list fails witho
 one API's key can't be sent to another host. If a response echoes a key back, it is replaced with
 `[REDACTED]`.
 
-Names are not looked for in `url` or `body`. Don't write a real key into the request
+Names are not looked for in `url` or `body`. A name in the wrong case, such as
+`http_connector_secret_x`, is refused rather than sent as text. Don't write a real key into the request
 yourself: it would be stored in workflow history as plain text, unless payloads are
 [encrypted](encryption.md).
 

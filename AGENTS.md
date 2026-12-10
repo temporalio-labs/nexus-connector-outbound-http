@@ -18,8 +18,8 @@ generated/httpapi/          Go types generated from the contract — do not edit
 testcaller/                 test workflows (CallerWorkflow, DemoWorkflow), worker, starter, end-to-end tests
 version/                    Version, the release version (see RELEASING.md)
 nexus-connector-shared/     code every Go connector shares (settings, Temporal client, encryption,
-                            startup, report, deadline, connector, nexushost, callplugin, the setup
-                            page, demo codec); the same in every Go connector repo, synced, never
+                            startup, logging, report, deadline, connector, nexushost, callplugin,
+                            the setup page, demo codec); the same in every Go connector repo, synced, never
                             edited here alone: see its README.md
 docs/
   setup.md                  prerequisites, running locally, Temporal Cloud
@@ -131,6 +131,7 @@ own task queue, or the same configuration if they are meant to share work.
    | `HTTP_CONNECTOR_MAX_DURATION_MINUTES` | Optional. Whole minutes ≥ 1, default 1500 (25h). The longest a call retries, when the caller's timeout is longer or unset. Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_ALLOW_REDIRECTS` | Optional. `true` or `false` (anything `strconv.ParseBool` takes), default `false`: no redirect is followed, even on the same host. Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_ALLOWED_DOMAINS` | **Required.** Comma-separated domains, e.g. `temporal.io, api.stripe.com`; spaces ignored. Each allows itself and its subdomains; an entry starting with `!` (`Exclude`), such as `!internal.temporal.io`, excludes that host and its subdomains whatever the order, and must be a subdomain of a listed domain. `DISABLE ALLOWLIST` (`DisableAllowlist`, any case) as the whole value allows any host. Unset or empty, or an entry that isn't a bare domain of at least two labels (scheme, port, path, `*`, empty, a single label such as `com` or `localhost`, a partial IPv4 address such as `10.0`, `0.0.0.0`, or a label starting or ending with `-`), makes the Outbound Connector exit at startup, listing every bad entry. An IPv4 entry matches only that address. |
+   | `LOG_LEVEL`, `LOG_FORMAT` | Optional. `debug`, `info` (default), `warn` or `error`; `text` (default) or `json`. Any other value makes the Outbound Connector exit at startup. The startup report stays plain text. |
    | `TEMPORAL_*` | As above. `TEMPORAL_NAMESPACE` is required unless the profile file sets the namespace. Every one `envconfig` reads is in `settings.Temporal`'s section. |
    | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Optional, read by Go itself (and lower case when upper is unset or empty), not the Outbound Connector's code. Requests use them; the gRPC connection to Temporal uses `HTTPS_PROXY` and `NO_PROXY`. |
 
@@ -260,8 +261,8 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
 
 ## Check it is working
 
-- The Outbound Connector logs a startup report, then `Starting worker on namespace "connectors",
-  task queue "nexus-connector-outbound-http"` (the values set). The report lists the settings
+- The Outbound Connector prints a startup report, then logs `msg="Starting worker" namespace=connectors
+  taskQueue=nexus-connector-outbound-http` (the values set). The report lists the settings
   (`NEXUS_TASK_QUEUE` first, in "Nexus service"; defaults marked), the Temporal namespace, address
   and `payload codec` (`none: ...` unless `TEMPORAL_CODEC_ENDPOINT` is set; see Encryption), then
   what it will do: take Nexus requests on the task queue, serve `HTTPService`, how each call runs (`Run each call as a standalone activity, ...`), the allowlist (`Only calls to
@@ -434,7 +435,9 @@ request through the code.
     checked by `ReadSecretDomains`), and the Network section.
   - `http.go`: `Config` and `New(cfg, env)`; `HTTPActivities` is the `connector.Instance`:
     `Register(w)`, which builds the Nexus operation inline, `Wait` and `Close` (both nothing); `Send`, one HTTP attempt that needs no
-    Temporal context (its logger is the activity's or the Nexus operation's, else slog's default);
+    Temporal context (its logger is the activity's or the Nexus operation's, else slog's default),
+    and logs one `HTTP request` line per request (method, host, status, duration; never headers,
+    query, body or secrets), or `HTTP request failed` with the redacted error;
     the `Request` activity, which is `Send` while heartbeating every `heartbeatInterval`, returning a
     `CanceledError` when its context is cancelled (unless the worker is stopping); `ApplyStatus`, which turns a response's status into the result (clears or marks the
     rate-limit key, builds the error) and which a library caller also calls to remap a 2xx
@@ -533,14 +536,15 @@ request through the code.
   over `maxInputBytes` once encoded (else the workflow task fails for ever) and turns the SDK's
   wrong-coroutine panic into one that names the client.
 - `cmd/outbound` — the Outbound Connector's process: `nexushost.Main(httpconnector.Connector{})`.
-  `nexushost` loads `Program(conn)` (reporting every problem at once, with the Temporal connection),
-  calls `New`, logs `Report`, waits for the payload codec (`ErrStopped` means interrupted: stop
+  `nexushost` installs the logger (`logging.Install`), loads `Program(conn)` (reporting
+  every problem at once, with the Temporal connection), calls `New`, prints `Report` to stderr, waits for the payload codec (`ErrStopped` means interrupted: stop
   quietly), then runs a worker on `NEXUS_TASK_QUEUE` with `Register`, and calls `Close` at the end.
 - `nexus-connector-shared/` (the same in every Go connector repo; see its README) — `settings`
   (`Program`, `Load(env)`, `Define`/`Typed`, `DefineFamily`/`TypedFamily`, `Env`, `Markdown` for the
   docs tables, `Temporal{...}.Section()`, `External` variables), `temporalclient` (`Options`:
   envconfig, no default namespace (an error when unset), then `codec.Apply`; `Section` for the report), `codec`
-  (the payload codec: `Apply`, `WaitAtStartup`, `Describe`), `startup`, `report`, `deadline`,
+  (the payload codec: `Apply`, `WaitAtStartup`, `Describe`), `startup` (gives the Temporal client
+  slog's default logger), `logging` (`LOG_LEVEL`, `LOG_FORMAT`: `Section`, `New`, `Install`, `ReportSection`), `report`, `deadline`,
   `connector` (`Connector`, `Instance`), `nexushost` (`Program`, `Main`, `Run`, `Report`,
   `TaskQueue`), `callplugin` (`New`, `Endpoint`, `ActivityEndpoint`),
   `configui` (the setup page), and test helpers (`test/codectest`, `test/configuitest`,

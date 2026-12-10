@@ -122,11 +122,4 @@ test caller without encryption, or replace the demo codec with yours.
 
 ## Troubleshooting
 
-- **`Can't use the payload codec yet`** at startup: the codec server isn't reachable, or refused the
-  request (`Unauthorized`: check `TEMPORAL_CODEC_AUTH`). The connector waits; fix it and it carries
-  on.
-- **A worker fails to decode payloads with encoding `binary/encrypted`**: that worker has no codec,
-  or a different one. Give every worker the same codec and keys.
-- **The UI shows `binary/encrypted` payloads**: start it with the codec server
-  (`--ui-codec-endpoint` for the dev server; on Temporal Cloud, set the codec server in the UI's
-  settings).
+See [Troubleshooting — encryption](troubleshooting.md#encryption).

@@ -28,8 +28,7 @@ secret belongs there, or use the right secret for that host.
 A workflow that never gets past the Nexus operation usually means one of:
 
 - **The Outbound Connector isn't running**, or is on a different namespace or task queue than the
-  endpoint targets. Its startup log's `Starting worker on namespace ..., task queue ...` line shows
-  both.
+  endpoint targets. Its startup log's `Starting worker` line shows both.
 - **The endpoint doesn't exist.** The dev server keeps endpoints in memory: after a restart,
   recreate it (step 2 of [Setup](setup.md)).
 - **The caller's own worker isn't running.**
@@ -54,6 +53,32 @@ Check the URL and the server's certificate.
 
 The API echoed a secret back, and the connector replaced it so it doesn't reach workflow history.
 This is intentional.
+
+## Encryption
+
+**The connector waits at startup, logging `Can't use the payload codec yet`**: the codec server
+isn't reachable, or refused the request (check `TEMPORAL_CODEC_AUTH`). Fix it and the connector
+carries on.
+
+**`The payload codec returned a test payload unchanged`** at startup: payloads reach Temporal
+unencrypted. Check `TEMPORAL_CODEC_ENDPOINT` points at your codec server. To check what Temporal
+stores, see [Encryption — try it in the demo](encryption.md#try-it-in-the-demo) step 5.
+
+**A worker can't decode payloads with encoding `binary/encrypted`**: it has no codec, or a different
+one. Give every worker the same codec and keys as the connector.
+
+**The UI shows `binary/encrypted` payloads**: point the UI at the codec server
+(`--ui-codec-endpoint` for the dev server; on Temporal Cloud, the codec server in the UI's
+settings).
+
+**`Payload codec failed`** while running: the codec couldn't encode a result or error, so the
+attempt fails and is retried, **sending the HTTP request again**, a `POST` included. Keep the codec
+server up while the connector runs.
+
+## Logs
+
+The Outbound Connector logs to stderr; set `LOG_LEVEL` and `LOG_FORMAT` as in
+[Setup](setup.md#logging). Use `LOG_LEVEL=debug` to chase a problem.
 
 ## Relevant documentation
 

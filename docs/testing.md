@@ -103,9 +103,9 @@ To run the same test workflow with every payload encrypted, see
 
 ```bash
 make test                                                    # all tests with the race detector
-go test -short ./...                                         # skip the end-to-end test
+go test -short ./...                                         # unit tests only: skips every test that starts a dev server
 make ci                                                      # vet, workflowcheck, lint, and tests (as CI does)
 go test ./httpconnector -run TestRequest_429CachesKey -v # single test
 ```
 
-`httpconnector/` has the unit tests. `testcaller/e2e_test.go` runs end to end against a dev server it starts with the `temporal` CLI; it is skipped if `temporal` isn't on your `PATH`, or with `-short`.
+The integration tests start a dev server with the `temporal` CLI and use local `httptest` servers in place of real APIs. They need `temporal` on your `PATH` and are skipped without it, or with `-short`.

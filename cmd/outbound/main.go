@@ -8,7 +8,8 @@
 package main
 
 import (
-	"log"
+	"fmt"
+	"os"
 
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/nexushost"
@@ -16,6 +17,8 @@ import (
 
 func main() {
 	if err := nexushost.Main(httpconnector.Connector{}); err != nil {
-		log.Fatal(err)
+		// For people, like the startup report: every problem that kept it from starting, one per line.
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

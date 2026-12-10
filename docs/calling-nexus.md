@@ -40,8 +40,7 @@ err := c.ExecuteOperation(ctx, httpapi.HTTPService.Request, req, workflow.NexusO
 // On failure: see docs/errors.md.
 ```
 
-Always give the operation a timeout: the Outbound Connector retries until 10 seconds before it. See
-[Errors — timeouts](errors.md#timeouts).
+Always give the operation a timeout; see [Errors — timeouts](errors.md#timeouts).
 
 ## Other languages
 

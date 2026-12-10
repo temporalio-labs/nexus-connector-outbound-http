@@ -105,8 +105,9 @@ func TestSettings_JSON(t *testing.T) {
 		"HTTP_PROXY":  {Set: true, From: "http_proxy", Value: "plain:****@proxy2.example:3128"},
 		"NO_PROXY":    {},
 	}, page.External)
-	network := p.Sections[len(p.Sections)-2] // the Temporal section, nexushost's, is last
+	network := p.Sections[len(p.Sections)-3] // nexushost's Logging and Temporal sections are last
 	require.Equal(t, "Network", network.Title)
+	require.Equal(t, "Logging", p.Sections[len(p.Sections)-2].Title)
 	require.Equal(t, "Go's HTTP client and gRPC", network.Variables[0].External)
 	require.Equal(t, []string{"https_proxy"}, network.Variables[0].Aliases)
 	require.Equal(t, []string{}, p.Sections[0].Variables[0].Aliases, "[], not null")

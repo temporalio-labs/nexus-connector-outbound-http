@@ -325,6 +325,7 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 			out.Headers = httpapi.RequestOutputHeaders{AdditionalProperties: resp.Header}
 			redactResponse(&out, secrets)
 		}
+		logger.Warn("HTTP request failed", requestLogFields(httpReq, out, "error", redact(err.Error(), secrets))...)
 		// A redirect away from the allowed domains, or one refused, won't be followed on the next
 		// attempt either.
 		var notAllowed *redirectNotAllowedError
@@ -355,6 +356,7 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 		DurationMillis: time.Since(start).Milliseconds(),
 	}
 	redactResponse(&out, secrets)
+	logger.Info("HTTP request", requestLogFields(httpReq, out)...)
 
 	usable, err := checkBody(logger, req.URL, resp, body, err, start, a.requestTimeout(), secrets, out)
 	if err != nil {
@@ -463,6 +465,14 @@ func (a *HTTPActivities) ApplyStatus(ctx context.Context, req httpapi.RequestInp
 func timedOut(err error, start time.Time, timeout time.Duration) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout() && time.Since(start) >= timeout
+}
+
+// requestLogFields are the fields of the line logged for each HTTP request sent: its method and
+// host, and its status (0 without a response) and duration, then extra. Never its headers, query
+// or body, which can hold secrets or personal data.
+func requestLogFields(req *http.Request, out httpapi.RequestOutput, extra ...any) []any {
+	return append([]any{"method", req.Method, "host", req.URL.Host, "status", out.StatusCode,
+		"durationMillis", out.DurationMillis}, extra...)
 }
 
 // loggerFor is the logger for a call running with ctx: the activity's or the Nexus operation's,

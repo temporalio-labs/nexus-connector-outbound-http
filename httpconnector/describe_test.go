@@ -80,6 +80,9 @@ func TestReport(t *testing.T) {
     HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS  30s
     HTTP_CONNECTOR_RATE_LIMIT_MINUTES       5m (default)
     HTTP_CONNECTOR_MAX_DURATION_MINUTES     25h (default)
+  Logging
+    LOG_LEVEL                               info (default)
+    LOG_FORMAT                              text (default)
   Temporal
     namespace                               connectors
     address                                 localhost:7233 (default)

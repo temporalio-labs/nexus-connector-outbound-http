@@ -98,7 +98,8 @@ connector processes each track their own.
 - **Responses up to 2 MiB.** The whole response is returned in the operation's result, which must
   fit Temporal's payload limit (2 MiB by default). A `2xx` that is too large fails, not retried.
 - **Text bodies only.** Request and response bodies are strings; binary content would need base64
-  encoding.
+  encoding. A `2xx` whose body isn't text (UTF-8) fails, not retried; another status comes back
+  without its body.
 - **Pending operations per workflow.** Each request is one Nexus operation of the calling workflow,
   and Temporal allows a workflow 30 pending Nexus operations by default. A workflow that fans out
   more requests than that stalls until some finish.
