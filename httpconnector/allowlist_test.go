@@ -8,28 +8,28 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 )
 
 func TestCheckDomain(t *testing.T) {
 	a := newWithWindow(testWindow)
 	require.NoError(t, a.CheckDomain("https://anything.example/"), "no list allows any host")
 
-	a.domains = []string{"temporal.io", "127.0.0.1"}
+	a.domains = []string{"example.test", "127.0.0.1"}
 	for _, ok := range []string{
-		"https://temporal.io",
-		"https://temporal.io:8443/x?y=z",
-		"http://docs.temporal.io/develop/java/nexus/quickstart",
-		"https://a.b.TEMPORAL.IO./",
+		"https://example.test",
+		"https://example.test:8443/x?y=z",
+		"http://docs.example.test/develop/java/nexus/quickstart",
+		"https://a.b.EXAMPLE.TEST./",
 		"http://127.0.0.1:1234/",
 	} {
 		require.NoError(t, a.CheckDomain(ok), ok)
 	}
 	for _, blocked := range []string{
-		"https://eviltemporal.io/",
-		"https://temporal.io.evil.com/",
-		"https://evil.com/temporal.io",
-		"https://evil.com/?u=https://temporal.io",
+		"https://evilexample.test/",
+		"https://example.test.evil.example/",
+		"https://evil.example/example.test",
+		"https://evil.example/?u=https://example.test",
 		"http://127.0.0.2/",
 		"http://x.127.0.0.1/",
 	} {
@@ -37,7 +37,7 @@ func TestCheckDomain(t *testing.T) {
 		require.ErrorContains(t, err, "is not on the Outbound Connector's list of allowed domains", blocked)
 	}
 	// A URL with userinfo, which can make another host look like an allowed one, is refused.
-	require.ErrorContains(t, a.CheckDomain("https://temporal.io@evil.com/"), "has a user name or password in it")
+	require.ErrorContains(t, a.CheckDomain("https://example.test@evil.example/"), "has a user name or password in it")
 }
 
 // A request to a host that isn't allowed fails, not retried, without being sent, and one
@@ -134,22 +134,22 @@ func TestIsDomainOrSubdomain_IPAddressesMatchExactly(t *testing.T) {
 func TestCheckDomain_Exclusions(t *testing.T) {
 	a := newWithWindow(testWindow)
 	for _, domains := range [][]string{
-		{"mydomain.foo", "!subdomain.mydomain.foo"},
-		{"!subdomain.mydomain.foo", "mydomain.foo"},
+		{"mydomain.test", "!subdomain.mydomain.test"},
+		{"!subdomain.mydomain.test", "mydomain.test"},
 	} {
 		a.domains = domains
 		for _, ok := range []string{
-			"https://mydomain.foo/",
-			"https://other.mydomain.foo/",
-			"https://xsubdomain.mydomain.foo/",
-			"https://subdomain.mydomain.foo.mydomain.foo/",
+			"https://mydomain.test/",
+			"https://other.mydomain.test/",
+			"https://xsubdomain.mydomain.test/",
+			"https://subdomain.mydomain.test.mydomain.test/",
 		} {
 			require.NoError(t, a.CheckDomain(ok), "%v: %s", domains, ok)
 		}
 		for _, blocked := range []string{
-			"https://subdomain.mydomain.foo/",
-			"https://SubDomain.MyDomain.foo./x",
-			"https://deep.subdomain.mydomain.foo/",
+			"https://subdomain.mydomain.test/",
+			"https://SubDomain.MyDomain.test./x",
+			"https://deep.subdomain.mydomain.test/",
 			"https://example.com/",
 		} {
 			require.ErrorContains(t, a.CheckDomain(blocked), "is not on the Outbound Connector's list of allowed domains", "%v: %s", domains, blocked)

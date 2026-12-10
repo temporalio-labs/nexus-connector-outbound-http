@@ -65,9 +65,9 @@ var allowedDomainsSetting = settings.Define(settings.Variable{
 	Name:     AllowedDomainsEnvVar,
 	Required: "yes",
 	Default:  "none",
-	Help: "The hosts the Outbound Connector may call: a comma-separated list of domains, such as `temporal.io, api.stripe.com`; " +
+	Help: "The hosts the Outbound Connector may call: a comma-separated list of domains, such as `example.com, api.github.com`; " +
 		"spaces are ignored. Each domain allows itself and its subdomains; an IPv4 address allows only itself. " +
-		"An entry starting with `!`, such as `!internal.temporal.io`, excludes that host and its subdomains; it must be a " +
+		"An entry starting with `!`, such as `!internal.example.com`, excludes that host and its subdomains; it must be a " +
 		"subdomain of a listed domain. " +
 		"A redirect to a host not on the list isn't followed. `" + DisableAllowlist + "` as the whole value allows " +
 		"any host, including ones on the Outbound Connector's own network. Unset or empty, or an entry with a scheme, port, " +
@@ -94,20 +94,20 @@ var secretsFamily = settings.DefineFamily(settings.Family{
 			Label:       "Allowed domains",
 			Required:    "for each secret",
 			Placeholder: "api.example.com",
-			Help: "Where the secret may be sent: a list like `" + AllowedDomainsEnvVar + "`, such as `api.stripe.com`, " +
+			Help: "Where the secret may be sent: a list like `" + AllowedDomainsEnvVar + "`, such as `api.github.com`, " +
 				"or `" + DisableAllowlist + "` for any host the Outbound Connector may call. A request that would send the " +
 				"secret anywhere else fails without being sent. A secret without its list, or a list without its " +
 				"secret, stops the Outbound Connector at startup. Never a secret itself.",
 		},
 	},
 	Help: "Secrets, such as API keys, that requests name rather than carry, each with the hosts it may be sent to. " +
-		"Name a secret after the API it is for, such as `" + SecretEnvPrefix + "STRIPE`.",
+		"Name a secret after the API it is for, such as `" + SecretEnvPrefix + "GITHUB`.",
 	AddButton: "Add secret and allowed domains",
-	AddHelp: "Name the secret after the API it is for, such as STRIPE, in upper-case letters, digits and underscores. " +
+	AddHelp: "Name the secret after the API it is for, such as GITHUB, in upper-case letters, digits and underscores. " +
 		"This adds " + SecretEnvPrefix + "<NAME>, which holds the secret, and " + SecretEnvPrefix + "<NAME>" +
 		SecretDomainsSuffix + ", the hosts it may be sent to. Requests then name " + SecretEnvPrefix +
 		"<NAME> in a header or query parameter value.",
-	Example: "STRIPE",
+	Example: "GITHUB",
 	Docs:    "See [Usage — API keys and secrets](usage.md#api-keys-and-secrets).",
 }, func(env settings.Env) (map[string][]string, error) {
 	return ReadSecretDomains(env.Environ())

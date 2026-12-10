@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"golang.org/x/net/http/httpguts"
 )
@@ -32,8 +32,8 @@ var secretName = regexp.MustCompile(SecretEnvPrefix + `[A-Z0-9_]+`)
 var secretNameAnyCase = regexp.MustCompile(`(?i)` + SecretEnvPrefix + `[A-Z0-9_]*`)
 
 // CheckSecretNames reports an error if v holds the prefix, in any letter case, in a name the
-// Outbound Connector can't fill in, such as "http_connector_secret_stripe" or
-// "HTTP_CONNECTOR_SECRET_Stripe". Secret variables' names are upper case (see ReadSecretDomains),
+// Outbound Connector can't fill in, such as "http_connector_secret_github" or
+// "HTTP_CONNECTOR_SECRET_GitHub". Secret variables' names are upper case (see ReadSecretDomains),
 // so such a name is a mistake: sent as it is, it would reach the API as literal text, or match a
 // shorter variable's name. Header and query parameter values are checked; the URL and body never
 // are. The error names the name, never a value.

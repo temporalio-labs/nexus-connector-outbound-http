@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 )
 
 // RateLimitMinutesEnvVar names the environment variable on the Outbound Connector that sets how

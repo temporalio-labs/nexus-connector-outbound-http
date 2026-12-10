@@ -96,20 +96,20 @@ func TestAllowedDomains(t *testing.T) {
 		require.Nil(t, domains, "value %q allows any host", disable)
 	}
 
-	domains, err := allowedDomainsSetting.Get(settings.Map{allowedDomains: " temporal.io,Google.com ,  stripe.com.,10.0.0.5"})
+	domains, err := allowedDomainsSetting.Get(settings.Map{allowedDomains: " example.test,Maps.example ,  payments.example.,10.0.0.5"})
 	require.NoError(t, err)
-	require.Equal(t, []string{"temporal.io", "google.com", "stripe.com", "10.0.0.5"}, domains)
+	require.Equal(t, []string{"example.test", "maps.example", "payments.example", "10.0.0.5"}, domains)
 
-	domains, err = allowedDomainsSetting.Get(settings.Map{allowedDomains: "mydomain.foo, !Subdomain.mydomain.foo"})
+	domains, err = allowedDomainsSetting.Get(settings.Map{allowedDomains: "mydomain.test, !Subdomain.mydomain.test"})
 	require.NoError(t, err)
-	require.Equal(t, []string{"mydomain.foo", "!subdomain.mydomain.foo"}, domains)
+	require.Equal(t, []string{"mydomain.test", "!subdomain.mydomain.test"}, domains)
 
 	for _, bad := range []string{
-		"temporal.io,", "a.com,,b.com", "https://temporal.io", "temporal.io:443", "temporal.io/docs",
-		"*.temporal.io", ".temporal.io", "temporal..io", "temporal io", "temporal.io," + DisableAllowlist,
-		"com", "temporal.io,io", "localhost", "*", "",
+		"example.test,", "a.test,,b.test", "https://example.test", "example.test:443", "example.test/docs",
+		"*.example.test", ".example.test", "example..test", "example test", "example.test," + DisableAllowlist,
+		"com", "example.test,test", "localhost", "*", "",
 		// An exclusion must be under a listed domain, and a list can't be only exclusions.
-		"!docs.temporal.io", "temporal.io, !temporal.io", "temporal.io, !example.com", "temporal.io, !",
+		"!docs.example.test", "example.test, !example.test", "example.test, !example.com", "example.test, !",
 		// A last label of digits makes an IPv4 address, which must be complete and valid.
 		"0.5", "10.0", "168.0.5", "300.1.1.1", "1.2.3.4.5", "example.123",
 	} {
@@ -184,7 +184,7 @@ func TestOutbound_ListsEveryVariable(t *testing.T) {
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"} {
 		require.NotNil(t, outbound.External(name), "%s is read by Go, not the Outbound Connector", name)
 	}
-	require.True(t, outbound.IsSecret(secretPrefix+"STRIPE"))
-	require.False(t, outbound.IsSecret(secretPrefix+"STRIPE"+domainsSuffix))
+	require.True(t, outbound.IsSecret(secretPrefix+"PAYMENTS"))
+	require.False(t, outbound.IsSecret(secretPrefix+"PAYMENTS"+domainsSuffix))
 	require.True(t, outbound.IsSecret("TEMPORAL_API_KEY"))
 }

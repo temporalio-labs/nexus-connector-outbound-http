@@ -7,7 +7,7 @@ Temporal Cloud.
 
 - **Go 1.26** or later (`go version`).
 - **Temporal CLI 1.9.1** or later (`temporal --version`). It includes Temporal Server 1.32.
-- Network access from the Outbound Connector to the HTTP URLs callers will request. The test workflow calls `https://httpbin.org`.
+- Network access from the Outbound Connector to the HTTP URLs callers will request. The test workflow calls `https://api.github.com`.
 
 Run every command below from the repository root. Steps 1 and 3 keep running; give each its own terminal.
 
@@ -52,9 +52,9 @@ and test them first, use the [setup page](#setup-page).
 ```bash
 export TEMPORAL_NAMESPACE=connectors   # required
 export NEXUS_TASK_QUEUE=nexus-connector-outbound-http   # required
-export HTTP_CONNECTOR_ALLOWED_DOMAINS="httpbin.org"   # required
-export HTTP_CONNECTOR_SECRET_WEATHER=...   # optional: an API key callers can name,
-export HTTP_CONNECTOR_SECRET_WEATHER_DOMAINS=api.weatherapi.com   # with the hosts it may go to
+export HTTP_CONNECTOR_ALLOWED_DOMAINS="api.github.com"   # required
+export HTTP_CONNECTOR_SECRET_GITHUB=...   # optional: an API key callers can name,
+export HTTP_CONNECTOR_SECRET_GITHUB_DOMAINS=api.github.com   # with the hosts it may go to
 go run ./cmd/outbound
 ```
 
@@ -70,14 +70,12 @@ Failed to connect to Temporal:
 ```
 
 Otherwise it logs its settings and what it will do (which hosts it may call, and where each secret
-may be sent, never a secret's value), then `Starting worker on namespace "connectors", task queue
-"nexus-connector-outbound-http"`.
+may be sent, never a secret's value), then `msg="Starting worker" namespace=connectors
+taskQueue=nexus-connector-outbound-http`.
 
 ## Environment variables
 
-Every setting has a default except the three above. The tables below are generated with `make docs`
-from the code (`httpconnector/settings.go` and `nexus-connector-shared/nexushost`); change a
-variable there, not here.
+Every setting has a default except the three above.
 
 <!-- settings:start -->
 ### Nexus service
@@ -90,16 +88,16 @@ variable there, not here.
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `HTTP_CONNECTOR_ALLOWED_DOMAINS` | yes | none | The hosts the Outbound Connector may call: a comma-separated list of domains, such as `temporal.io, api.stripe.com`; spaces are ignored. Each domain allows itself and its subdomains; an IPv4 address allows only itself. An entry starting with `!`, such as `!internal.temporal.io`, excludes that host and its subdomains; it must be a subdomain of a listed domain. A redirect to a host not on the list isn't followed. `DISABLE ALLOWLIST` as the whole value allows any host, including ones on the Outbound Connector's own network. Unset or empty, or an entry with a scheme, port, path or `*`, a single label such as `com` or `localhost`, or a partial IPv4 address such as `10.0`, stops the Outbound Connector at startup. See [Usage — allowed domains](usage.md#allowed-domains). |
+| `HTTP_CONNECTOR_ALLOWED_DOMAINS` | yes | none | The hosts the Outbound Connector may call: a comma-separated list of domains, such as `example.com, api.github.com`; spaces are ignored. Each domain allows itself and its subdomains; an IPv4 address allows only itself. An entry starting with `!`, such as `!internal.example.com`, excludes that host and its subdomains; it must be a subdomain of a listed domain. A redirect to a host not on the list isn't followed. `DISABLE ALLOWLIST` as the whole value allows any host, including ones on the Outbound Connector's own network. Unset or empty, or an entry with a scheme, port, path or `*`, a single label such as `com` or `localhost`, or a partial IPv4 address such as `10.0`, stops the Outbound Connector at startup. See [Usage — allowed domains](usage.md#allowed-domains). |
 
 ### Secrets
 
-Secrets, such as API keys, that requests name rather than carry, each with the hosts it may be sent to. Name a secret after the API it is for, such as `HTTP_CONNECTOR_SECRET_STRIPE`. See [Usage — API keys and secrets](usage.md#api-keys-and-secrets).
+Secrets, such as API keys, that requests name rather than carry, each with the hosts it may be sent to. Name a secret after the API it is for, such as `HTTP_CONNECTOR_SECRET_GITHUB`. See [Usage — API keys and secrets](usage.md#api-keys-and-secrets).
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `HTTP_CONNECTOR_SECRET_<NAME>` (secret) |  |  | The secret, such as an API key: only the key, such as `sk_live_...`, never a scheme such as `Bearer `. Requests name the variable, never the value, in a header or query parameter value, and the Outbound Connector puts the key in its place, so the value stays out of workflow history; an `Authorization` header that is only the name is sent as `Bearer <key>`. It is redacted from responses and errors. A value starting with `Bearer ` or `Basic `, or of the form `<scheme> <key>` such as `token ghp_...`, stops the Outbound Connector at startup, as does a name with anything but A-Z, 0-9 and _ after the prefix. |
-| `HTTP_CONNECTOR_SECRET_<NAME>_DOMAINS` | for each secret |  | Where the secret may be sent: a list like `HTTP_CONNECTOR_ALLOWED_DOMAINS`, such as `api.stripe.com`, or `DISABLE ALLOWLIST` for any host the Outbound Connector may call. A request that would send the secret anywhere else fails without being sent. A secret without its list, or a list without its secret, stops the Outbound Connector at startup. Never a secret itself. |
+| `HTTP_CONNECTOR_SECRET_<NAME>_DOMAINS` | for each secret |  | Where the secret may be sent: a list like `HTTP_CONNECTOR_ALLOWED_DOMAINS`, such as `api.github.com`, or `DISABLE ALLOWLIST` for any host the Outbound Connector may call. A request that would send the secret anywhere else fails without being sent. A secret without its list, or a list without its secret, stops the Outbound Connector at startup. Never a secret itself. |
 
 ### Requests
 
@@ -117,6 +115,13 @@ Secrets, such as API keys, that requests name rather than carry, each with the h
 | `HTTPS_PROXY` |  | none | *Read by Go's HTTP client and gRPC from the process's environment; also as `https_proxy` when unset or empty.* The proxy for the Outbound Connector's requests to `https` URLs and for its connection to Temporal, such as `http://proxy.example:8080`, or `http://user:password@proxy.example:8080` for a proxy that asks for a password. `HTTP_CONNECTOR_ALLOWED_DOMAINS` still checks the host requested, not the proxy. Requests to `localhost` and loopback addresses never use a proxy. |
 | `HTTP_PROXY` |  | none | *Read by Go's HTTP client from the process's environment; also as `http_proxy` when unset or empty.* The proxy for the Outbound Connector's requests to `http` URLs, in the same form as `HTTPS_PROXY`. The connection to Temporal doesn't use it. |
 | `NO_PROXY` |  | none | *Read by Go's HTTP client and gRPC from the process's environment; also as `no_proxy` when unset or empty.* Hosts reached without the proxies, for requests and the connection to Temporal: a comma-separated list of domains (each with its subdomains; with a leading `.`, subdomains only), IP addresses or CIDR ranges, each optionally with a port, or `*` for every host. |
+
+### Logging
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `LOG_LEVEL` |  | info | The least severe log lines to write: `debug`, `info`, `warn` or `error`. `debug` is for chasing a problem. |
+| `LOG_FORMAT` |  | text | `text` for `key=value` lines, or `json` for one JSON object per line, for a log collector. |
 
 ### Temporal
 
@@ -153,29 +158,26 @@ To work out your settings in a form and test them before starting the Outbound C
 make configui
 ```
 
-and open <http://localhost:8090>. The page shows every variable above with its help and default,
-and the value set in the terminal you started it from. **Test** checks:
-
-- **Settings**: every variable, as the Outbound Connector checks them at startup.
-- **Temporal**: that it can connect, that the namespace exists, and that a Nexus endpoint targets it
-  and `NEXUS_TASK_QUEUE`. If none does, it shows the command to create one.
-- **Outbound Connector**: what it would allow, and, if you give a URL, the result of one test `GET`
-  sent through the connector's own request code.
-
-The page ends with the `export` lines to set. It never changes the Outbound Connector's
-environment, never shows a secret back, and only answers on localhost.
+and open <http://localhost:8090> (it answers only on localhost). The page starts from the values
+set in the terminal you started it from. **Test** checks every variable as startup does, connects
+to Temporal and checks that a Nexus endpoint targets the namespace and `NEXUS_TASK_QUEUE` (showing
+the command to create one if not), and, given a URL, sends one test `GET` through the connector.
+The page ends with the `export` lines to set; it changes no environment itself.
 
 ## Connecting to Temporal Cloud or another server
 
 The Outbound Connector, the test caller's worker, and the starter connect the same way the
 `temporal` CLI does: from the `TEMPORAL_*` variables above and the CLI's profile file (`temporal
-config set` writes it). With neither set, they connect to `localhost:7233`. Caller workers need only
-their own `TEMPORAL_*` settings.
+config set` writes it). With neither set, they connect to `localhost:7233`.
 
-The connector's namespace and task queue have no default, so a missing setting can't send its work
-to another deployment. Copies of the connector with the same namespace and task queue share the
-same work; give each connector meant to run separately its own task queue.
+Copies of the connector with the same namespace and task queue share the same work; give each
+connector meant to run separately its own task queue.
 
-The connector's namespace needs standalone activities with completion callbacks
-(`activity.enableCallbacks`). On a self-hosted server, set that dynamic config value. On Temporal
-Cloud, confirm with Temporal support that it is enabled for your namespace.
+The connector's namespace needs `activity.enableCallbacks`: on a self-hosted server, set that
+dynamic config value; on Temporal Cloud, confirm with Temporal support that it is enabled for your
+namespace.
+
+## Next
+
+[Make a request](testing.md#2-make-a-request) to exercise the Outbound Connector end to end. If
+something goes wrong, see [Troubleshooting](troubleshooting.md).

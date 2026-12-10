@@ -21,7 +21,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nexus-rpc/sdk-go/nexus"
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/connector"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"go.temporal.io/sdk/activity"
@@ -272,7 +273,7 @@ func workerStopping(ctx context.Context) bool {
 }
 
 // Send makes one HTTP attempt. It needs no Temporal context: an activity (Request) or a library
-// caller can run it. Its errors are ApplicationErrors with an empty Type, whose NonRetryable and
+// caller can run it. Its errors are ApplicationErrors with httpcaller's types, whose NonRetryable and
 // NextRetryDelay say how to retry, and whose one detail is a RequestOutput (see errors.go); an
 // activity returns them as they are.
 //
@@ -325,25 +326,26 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 			out.Headers = httpapi.RequestOutputHeaders{AdditionalProperties: resp.Header}
 			redactResponse(&out, secrets)
 		}
+		logger.Warn("HTTP request failed", requestLogFields(httpReq, out, "error", redact(err.Error(), secrets))...)
 		// A redirect away from the allowed domains, or one refused, won't be followed on the next
 		// attempt either.
 		var notAllowed *redirectNotAllowedError
 		var refused *redirectRefusedError
 		if errors.As(err, &notAllowed) || errors.As(err, &refused) {
-			return httpapi.RequestOutput{}, finalError(redact(fmt.Sprintf("%s %v", req.URL, err), secrets), out)
+			return httpapi.RequestOutput{}, finalError(httpcaller.ErrorTypeRedirectRefused, redact(fmt.Sprintf("%s %v", req.URL, err), secrets), out)
 		}
 		if timedOut(err, start, a.requestTimeout()) {
 			msg := fmt.Sprintf("calling %s: no response within %s", req.URL, a.requestTimeout())
-			return httpapi.RequestOutput{}, retryableError(msg, out)
+			return httpapi.RequestOutput{}, retryableError(httpcaller.ErrorTypeRequestFailed, msg, out)
 		}
 		// The rest can still hold a secret the server echoed, such as in a redirect's Location.
 		msg := redact(fmt.Sprintf("calling %s: %v", req.URL, err), secrets)
 		// A certificate that doesn't verify won't on the next attempt either.
 		var certErr *tls.CertificateVerificationError
 		if errors.As(err, &certErr) {
-			return httpapi.RequestOutput{}, finalError(msg, out)
+			return httpapi.RequestOutput{}, finalError(httpcaller.ErrorTypeRequestFailed, msg, out)
 		}
-		return httpapi.RequestOutput{}, retryableError(msg, out)
+		return httpapi.RequestOutput{}, retryableError(httpcaller.ErrorTypeRequestFailed, msg, out)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
@@ -355,6 +357,7 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 		DurationMillis: time.Since(start).Milliseconds(),
 	}
 	redactResponse(&out, secrets)
+	logger.Info("HTTP request", requestLogFields(httpReq, out)...)
 
 	usable, err := checkBody(logger, req.URL, resp, body, err, start, a.requestTimeout(), secrets, out)
 	if err != nil {
@@ -389,7 +392,7 @@ func (a *HTTPActivities) checkResultSize(logger log.Logger, req httpapi.RequestI
 	}
 	if status >= 200 && status < 300 {
 		a.lim.clear(RateLimitKey(req)) // the endpoint answered, so it isn't rate limiting
-		return finalError(fmt.Sprintf("%s received the request and answered with status %d, but the response is %d bytes once encoded, "+
+		return finalError(httpcaller.ErrorTypeResponseUnusable, fmt.Sprintf("%s received the request and answered with status %d, but the response is %d bytes once encoded, "+
 			"more than the %d a result can hold within Temporal's payload size limit, so it can't be returned",
 			req.URL, status, size, maxResultBytes), *out)
 	}
@@ -421,7 +424,7 @@ func encodedSize(out httpapi.RequestOutput) int {
 //	}
 //
 // For a 2xx it clears req's rate-limit key and returns nil. Otherwise it returns the error the
-// activity must return, with an empty Type and out as its one detail, by how the status is retried
+// activity must return, of type HTTPError (RateLimited for a 429) with out as its one detail, by how the status is retried
 // (see categorizeError):
 //
 //   - 429: marks req's rate-limit key, so every call on this worker with the same key waits out
@@ -452,9 +455,9 @@ func (a *HTTPActivities) ApplyStatus(ctx context.Context, req httpapi.RequestInp
 		loggerFor(ctx).Warn("Rate limited", "status", status, "key", key, "retryIn", wait.String())
 		return rateLimitedError(msg, wait, out)
 	case kindRetry:
-		return retryableError(msg, out)
+		return retryableError(httpcaller.ErrorTypeHTTPError, msg, out)
 	default:
-		return finalError(msg, out)
+		return finalError(httpcaller.ErrorTypeHTTPError, msg, out)
 	}
 }
 
@@ -463,6 +466,14 @@ func (a *HTTPActivities) ApplyStatus(ctx context.Context, req httpapi.RequestInp
 func timedOut(err error, start time.Time, timeout time.Duration) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout() && time.Since(start) >= timeout
+}
+
+// requestLogFields are the fields of the line logged for each HTTP request sent: its method and
+// host, and its status (0 without a response) and duration, then extra. Never its headers, query
+// or body, which can hold secrets or personal data.
+func requestLogFields(req *http.Request, out httpapi.RequestOutput, extra ...any) []any {
+	return append([]any{"method", req.Method, "host", req.URL.Host, "status", out.StatusCode,
+		"durationMillis", out.DurationMillis}, extra...)
 }
 
 // loggerFor is the logger for a call running with ctx: the activity's or the Nexus operation's,
@@ -489,10 +500,10 @@ func checkBody(logger log.Logger, target string, resp *http.Response, body []byt
 		if success {
 			if timedOut(readErr, start, timeout) {
 				msg := fmt.Sprintf("reading the response from %s: not finished within %s", target, timeout)
-				return false, retryableError(msg, out)
+				return false, retryableError(httpcaller.ErrorTypeRequestFailed, msg, out)
 			}
 			msg := redact(fmt.Sprintf("reading the response from %s: %v", target, readErr), secrets)
-			return false, retryableError(msg, out)
+			return false, retryableError(httpcaller.ErrorTypeRequestFailed, msg, out)
 		}
 		logger.Warn("Couldn't read the response body, so it isn't returned", "target", redact(target, secrets),
 			"status", resp.StatusCode, "error", redact(readErr.Error(), secrets))
@@ -502,7 +513,7 @@ func checkBody(logger log.Logger, target string, resp *http.Response, body []byt
 		if success {
 			msg := fmt.Sprintf("%s returned status %d, but its body is over the Outbound Connector's %d MiB limit, so the response isn't returned",
 				target, resp.StatusCode, maxResponseBytes>>20)
-			return false, finalError(msg, out)
+			return false, finalError(httpcaller.ErrorTypeResponseUnusable, msg, out)
 		}
 		logger.Warn("Response body is over the size limit, so it isn't returned", "target", redact(target, secrets),
 			"status", resp.StatusCode, "limitMiB", maxResponseBytes>>20)
@@ -522,7 +533,7 @@ func checkBody(logger log.Logger, target string, resp *http.Response, body []byt
 		if success {
 			msg := fmt.Sprintf("%s received the request and answered with status %d, but the response body isn't text (UTF-8), so it can't be returned",
 				target, resp.StatusCode)
-			return false, finalError(msg, out)
+			return false, finalError(httpcaller.ErrorTypeResponseUnusable, msg, out)
 		}
 		return false, nil
 	}

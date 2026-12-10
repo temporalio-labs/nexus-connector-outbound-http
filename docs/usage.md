@@ -45,8 +45,8 @@ API keys never go in the request or workflow history. Instead:
    `HTTP_CONNECTOR_SECRET_<NAME>_DOMAINS`:
 
    ```bash
-   export HTTP_CONNECTOR_SECRET_WEATHER=...
-   export HTTP_CONNECTOR_SECRET_WEATHER_DOMAINS=api.weatherapi.com
+   export HTTP_CONNECTOR_SECRET_GITHUB=...
+   export HTTP_CONNECTOR_SECRET_GITHUB_DOMAINS=api.github.com
    ```
 
 2. In the request, put the variable's **name** where the key goes, in a header or query parameter
@@ -63,15 +63,16 @@ API keys never go in the request or workflow history. Instead:
 For example, a key in a query parameter:
 
 ```json
-{"url": "https://api.weatherapi.com/v1/forecast.json",
- "queryParams": {"q": "Seattle", "key": "HTTP_CONNECTOR_SECRET_WEATHER"}}
+{"url": "https://api.example.com/v1/forecast",
+ "queryParams": {"q": "Seattle", "key": "HTTP_CONNECTOR_SECRET_EXAMPLE"}}
 ```
 
 A request that would send a key to a host not in its `_DOMAINS` list fails without being sent, so
 one API's key can't be sent to another host. If a response echoes a key back, it is replaced with
 `[REDACTED]`.
 
-Names are not looked for in `url` or `body`. Don't write a real key into the request
+Names are not looked for in `url` or `body`. A name in the wrong case, such as
+`http_connector_secret_x`, is refused rather than sent as text. Don't write a real key into the request
 yourself: it would be stored in workflow history as plain text, unless payloads are
 [encrypted](encryption.md).
 
@@ -88,9 +89,9 @@ any credential in a secret.
 ## Allowed domains
 
 `HTTP_CONNECTOR_ALLOWED_DOMAINS` is required. It is a comma-separated list of the domains the
-connector may call, such as `temporal.io, api.stripe.com`. Each domain allows itself and its
-subdomains: `temporal.io` allows `docs.temporal.io`. An IPv4 address allows only that address. An
-entry starting with `!`, such as `!internal.temporal.io`, excludes that subdomain. Followed redirects
+connector may call, such as `example.com, api.github.com`. Each domain allows itself and its
+subdomains: `example.com` allows `docs.example.com`. An IPv4 address allows only that address. An
+entry starting with `!`, such as `!internal.example.com`, excludes that subdomain. Followed redirects
 are checked too.
 
 To allow any host, set it to `DISABLE ALLOWLIST`. The connector will then call any URL, including
@@ -110,7 +111,7 @@ curl --include \
   --request POST "http://localhost:7243/nexus/endpoints/$ID/services/HTTPService/request" \
   --header 'Content-Type: application/json' \
   --header 'Nexus-Request-Id: my-request-1' \
-  --data '{"url": "https://httpbin.org/get"}'
+  --data '{"url": "https://api.github.com/repos/temporalio/temporal/releases/latest"}'
 temporal activity result --namespace connectors --activity-id http-my-request-1
 ```
 

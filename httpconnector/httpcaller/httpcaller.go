@@ -19,10 +19,35 @@
 package httpcaller
 
 import (
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/callplugin"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+)
+
+// The type of a failed request's ApplicationError (appErr.Type()), for callers to tell failures
+// apart. Whether it is retried is NonRetryable's, not the type's. Callers in other languages match
+// the same strings. A typed connector's own types (docs/typed-connector.md) are other names.
+const (
+	// ErrorTypeInvalidRequest: the request can't be made, so it was never sent, such as a bad URL or
+	// a host not on the allowed list. Not retried.
+	ErrorTypeInvalidRequest = "InvalidRequest"
+	// ErrorTypeRateLimited: the endpoint returned 429, or another request with the same rate-limit
+	// key did within the window, so this one wasn't sent. Retried after the window.
+	ErrorTypeRateLimited = "RateLimited"
+	// ErrorTypeHTTPError: the endpoint answered with a status other than 2xx (or 429), in the
+	// detail. Retried or not by status.
+	ErrorTypeHTTPError = "HTTPError"
+	// ErrorTypeRedirectRefused: a redirect to a host not on the allowed list, to a scheme other than
+	// http(s), or to a URL with a user name or password. Not retried.
+	ErrorTypeRedirectRefused = "RedirectRefused"
+	// ErrorTypeResponseUnusable: the endpoint answered 2xx, but the response can't be returned: its
+	// body is over 2 MiB or isn't text, or it is too large once encoded. Not retried: the endpoint
+	// received the request.
+	ErrorTypeResponseUnusable = "ResponseUnusable"
+	// ErrorTypeRequestFailed: no usable answer: a network error, a timeout, a response cut off, more
+	// than 10 redirects (retried), or a TLS certificate that doesn't verify (not retried).
+	ErrorTypeRequestFailed = "RequestFailed"
 )
 
 // Plugin is the calling plugin for the HTTP connector's Nexus endpoint, endpoint, for

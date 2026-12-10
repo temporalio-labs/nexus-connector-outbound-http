@@ -15,7 +15,7 @@ import (
 
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/stretchr/testify/require"
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/log"
@@ -25,7 +25,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-const secret = "HTTP_CONNECTOR_SECRET_STRIPE"
+const secret = "HTTP_CONNECTOR_SECRET_PAYMENTS"
 
 // testLogger discards what it is given.
 var testLogger = log.NewStructuredLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -48,11 +48,11 @@ func TestAuthorization(t *testing.T) {
 		require.Equal(t, want, got, v)
 	}
 	// A name in the wrong case is refused as a misspelling, not as a credential.
-	_, err := authorization("Bearer http_connector_secret_stripe")
+	_, err := authorization("Bearer http_connector_secret_payments")
 	var appErr *temporal.ApplicationError
 	require.ErrorAs(t, err, &appErr)
 	require.True(t, appErr.NonRetryable())
-	require.Contains(t, appErr.Message(), `write it as "HTTP_CONNECTOR_SECRET_STRIPE"`)
+	require.Contains(t, appErr.Message(), `write it as "HTTP_CONNECTOR_SECRET_PAYMENTS"`)
 
 	for _, v := range []string{"Bearer sk_live_123", basic("bob", "pw"), "Basic not-base64", ""} {
 		_, err := authorization(v)
@@ -157,7 +157,7 @@ func TestToInput_SecretInQuery(t *testing.T) {
 	require.Equal(t, &httpapi.RequestInputQueryParams{AdditionalProperties: map[string]string{"api_key": secret}}, in.QueryParams)
 
 	// A percent-encoded name is found in the decoded value, and moves too.
-	req, err = http.NewRequest(http.MethodGet, "https://api.example.com/x?a=b&api_key=HTTP%5FCONNECTOR%5FSECRET%5FSTRIPE", nil)
+	req, err = http.NewRequest(http.MethodGet, "https://api.example.com/x?a=b&api_key=HTTP%5FCONNECTOR%5FSECRET%5FPAYMENTS", nil)
 	require.NoError(t, err)
 	in, err = toInput(req, testLogger)
 	require.NoError(t, err)
@@ -174,12 +174,12 @@ func TestToInput_SecretInQuery(t *testing.T) {
 
 	// A name in the wrong case moves too, so the Outbound Connector refuses it rather than sending
 	// it as it is in the URL.
-	req, err = http.NewRequest(http.MethodGet, "https://api.example.com/x?api_key=http_connector_secret_stripe", nil)
+	req, err = http.NewRequest(http.MethodGet, "https://api.example.com/x?api_key=http_connector_secret_payments", nil)
 	require.NoError(t, err)
 	in, err = toInput(req, testLogger)
 	require.NoError(t, err)
 	require.Equal(t, "https://api.example.com/x", in.URL)
-	require.Equal(t, "http_connector_secret_stripe", in.QueryParams.AdditionalProperties["api_key"])
+	require.Equal(t, "http_connector_secret_payments", in.QueryParams.AdditionalProperties["api_key"])
 
 	// The input holds one value per parameter, so a repeated one that names a secret can't be sent.
 	req, err = http.NewRequest(http.MethodGet, "https://api.example.com/x?api_key="+secret+"&api_key=2", nil)

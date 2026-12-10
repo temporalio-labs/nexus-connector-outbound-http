@@ -6,14 +6,14 @@ Nexus client: name the endpoint, the service `HTTPService` and the operation `re
 holds the endpoint for them and adds a drop-in `http.Client`; a Go plugin can't be used from
 another language's process.
 
-The input and output are in the contract, [`http.nexusrpc.yaml`](../http.nexusrpc.yaml); every
+The input and output are in the contract, [`http.nexusrpc.yaml`](../clients/http.nexusrpc.yaml); every
 field is in [Usage](usage.md#options), and API keys follow [the secrets
 rule](usage.md#api-keys-and-secrets): name the `HTTP_CONNECTOR_SECRET_*` variable in a header or
 query parameter value, never the key.
 
 ## Go
 
-Use the generated types in `generated/httpapi`. [`testcaller/workflow.go`](../testcaller/workflow.go)'s
+Use the generated types in [`clients/go/httpapi`](../clients/go/httpapi/httpapi.go). [`testcaller/workflow.go`](../testcaller/workflow.go)'s
 `CallerWorkflow` is a complete working example.
 
 ```go
@@ -40,14 +40,23 @@ err := c.ExecuteOperation(ctx, httpapi.HTTPService.Request, req, workflow.NexusO
 // On failure: see docs/errors.md.
 ```
 
-Always give the operation a timeout: the Outbound Connector retries until 10 seconds before it. See
-[Errors — timeouts](errors.md#timeouts).
+Always give the operation a timeout; see [Errors — timeouts](errors.md#timeouts).
 
 ## Other languages
 
-nexgen generates typed callers for Java, Python and TypeScript from the contract; see [Typed
-clients](clients.md). .NET callers write the call by hand with the SDK's Nexus client. Or send the
-input as JSON from any Nexus client:
+Use the generated callers for Python, TypeScript, Java and C# in [Typed clients](../clients/README.md). In C#,
+for example:
+
+```csharp
+using Temporalio.Connectors.Http;
+
+var http = Workflow.CreateNexusWorkflowClient<IHttpService>("http-endpoint");
+RequestOutput resp = await http.ExecuteNexusOperationAsync(
+    svc => svc.Request(new RequestInput { Url = "https://api.example.com/items" }),
+    new() { ScheduleToCloseTimeout = TimeSpan.FromHours(1) });
+```
+
+Or send the input as JSON from any Nexus client:
 
 ```json
 {

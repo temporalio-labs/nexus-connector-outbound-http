@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 )
 
@@ -14,10 +14,10 @@ func TestReadSecretDomains(t *testing.T) {
 	domains, err := ReadSecretDomains([]string{
 		"HOME=/home/x",
 		"HTTP_CONNECTOR_ALLOWED_DOMAINS=example.com",
-		"HTTP_CONNECTOR_SECRET_STRIPE=sk_test",
-		"HTTP_CONNECTOR_SECRET_STRIPE_DOMAINS=api.stripe.com",
-		"HTTP_CONNECTOR_SECRET_GOOGLE=AIza",
-		"HTTP_CONNECTOR_SECRET_GOOGLE_DOMAINS= Google.com , googleapis.com. ",
+		"HTTP_CONNECTOR_SECRET_PAYMENTS=sk_test",
+		"HTTP_CONNECTOR_SECRET_PAYMENTS_DOMAINS=api.payments.example",
+		"HTTP_CONNECTOR_SECRET_MAPS=AIza",
+		"HTTP_CONNECTOR_SECRET_MAPS_DOMAINS= Maps.example , maps-api.example. ",
 		"HTTP_CONNECTOR_SECRET_LAN=t0ken",
 		"HTTP_CONNECTOR_SECRET_LAN_DOMAINS=10.0.0.5",
 		"HTTP_CONNECTOR_SECRET_PROXY=p",
@@ -26,10 +26,10 @@ func TestReadSecretDomains(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, map[string][]string{
-		"HTTP_CONNECTOR_SECRET_STRIPE": {"api.stripe.com"},
-		"HTTP_CONNECTOR_SECRET_GOOGLE": {"google.com", "googleapis.com"},
-		"HTTP_CONNECTOR_SECRET_LAN":    {"10.0.0.5"},
-		"HTTP_CONNECTOR_SECRET_PROXY":  nil,
+		"HTTP_CONNECTOR_SECRET_PAYMENTS": {"api.payments.example"},
+		"HTTP_CONNECTOR_SECRET_MAPS":     {"maps.example", "maps-api.example"},
+		"HTTP_CONNECTOR_SECRET_LAN":      {"10.0.0.5"},
+		"HTTP_CONNECTOR_SECRET_PROXY":    nil,
 	}, domains)
 }
 
@@ -73,10 +73,10 @@ func TestReadSecretDomains_ReportsEveryProblem(t *testing.T) {
 // as part of the startup checks, with every other problem.
 func TestReadSecretDomains_SecretWithScheme(t *testing.T) {
 	_, err := ReadSecretDomains([]string{
-		"HTTP_CONNECTOR_SECRET_STRIPE=Bearer sk_live_never_shown",
-		"HTTP_CONNECTOR_SECRET_STRIPE_DOMAINS=api.stripe.com",
+		"HTTP_CONNECTOR_SECRET_PAYMENTS=Bearer sk_live_never_shown",
+		"HTTP_CONNECTOR_SECRET_PAYMENTS_DOMAINS=api.payments.example",
 		"HTTP_CONNECTOR_SECRET_JIRA=bASIC dXNlcjpwdw==",
-		"HTTP_CONNECTOR_SECRET_JIRA_DOMAINS=example.atlassian.net",
+		"HTTP_CONNECTOR_SECRET_JIRA_DOMAINS=jira.example.com",
 		"HTTP_CONNECTOR_SECRET_GH=token ghp_never_shown",
 		"HTTP_CONNECTOR_SECRET_GH_DOMAINS=api.github.com",
 		"HTTP_CONNECTOR_SECRET_OK=BearerToken",
@@ -85,13 +85,13 @@ func TestReadSecretDomains_SecretWithScheme(t *testing.T) {
 	require.EqualError(t, err,
 		`HTTP_CONNECTOR_SECRET_GH looks like "<scheme> <key>": it should hold only the key; the Outbound Connector adds the scheme (Bearer for a bare name in Authorization)`+"\n"+
 			`HTTP_CONNECTOR_SECRET_JIRA starts with "Basic ": it should hold only the key; the Outbound Connector adds the scheme`+"\n"+
-			`HTTP_CONNECTOR_SECRET_STRIPE starts with "Bearer ": it should hold only the key; the Outbound Connector adds the scheme`)
+			`HTTP_CONNECTOR_SECRET_PAYMENTS starts with "Bearer ": it should hold only the key; the Outbound Connector adds the scheme`)
 
 	_, err = load(settings.Map{
 		allowedDomains: "example.com", taskQueue: "q", rateLimit: "0",
-		"HTTP_CONNECTOR_SECRET_STRIPE": "Bearer sk_live_never_shown", "HTTP_CONNECTOR_SECRET_STRIPE_DOMAINS": "api.stripe.com",
+		"HTTP_CONNECTOR_SECRET_PAYMENTS": "Bearer sk_live_never_shown", "HTTP_CONNECTOR_SECRET_PAYMENTS_DOMAINS": "api.payments.example",
 	})
-	require.ErrorContains(t, err, `HTTP_CONNECTOR_SECRET_STRIPE starts with "Bearer "`)
+	require.ErrorContains(t, err, `HTTP_CONNECTOR_SECRET_PAYMENTS starts with "Bearer "`)
 	require.ErrorContains(t, err, rateLimit, "reported with the other problems")
 	require.NotContains(t, err.Error(), "sk_live_never_shown")
 }
@@ -99,10 +99,10 @@ func TestReadSecretDomains_SecretWithScheme(t *testing.T) {
 func TestCheckSecretDomains(t *testing.T) {
 	a := newWithWindow(testWindow)
 	a.secretDomains = map[string][]string{
-		"HTTP_CONNECTOR_SECRET_STRIPE": {"api.stripe.com"},
-		"HTTP_CONNECTOR_SECRET_GOOGLE": {"google.com", "googleapis.com"},
-		"HTTP_CONNECTOR_SECRET_LAN":    {"127.0.0.1"},
-		"HTTP_CONNECTOR_SECRET_ANY":    nil,
+		"HTTP_CONNECTOR_SECRET_PAYMENTS": {"api.payments.example"},
+		"HTTP_CONNECTOR_SECRET_MAPS":     {"maps.example", "maps-api.example"},
+		"HTTP_CONNECTOR_SECRET_LAN":      {"127.0.0.1"},
+		"HTTP_CONNECTOR_SECRET_ANY":      nil,
 	}
 	key := func(url, envVar string) httpapi.RequestInput {
 		return httpapi.RequestInput{URL: url, QueryParams: query("key", envVar)}
@@ -114,11 +114,11 @@ func TestCheckSecretDomains(t *testing.T) {
 
 	for _, ok := range []httpapi.RequestInput{
 		{URL: "https://anything.example/"}, // no secret
-		key("https://api.stripe.com/v1/charges", "HTTP_CONNECTOR_SECRET_STRIPE"),
-		key("https://API.Stripe.COM.:443/v1", "HTTP_CONNECTOR_SECRET_STRIPE"),
-		key("https://eu.api.stripe.com/", "HTTP_CONNECTOR_SECRET_STRIPE"),
-		header("https://www.googleapis.com/x", "HTTP_CONNECTOR_SECRET_GOOGLE"),
-		header("https://google.com/x", "HTTP_CONNECTOR_SECRET_GOOGLE"),
+		key("https://api.payments.example/v1/charges", "HTTP_CONNECTOR_SECRET_PAYMENTS"),
+		key("https://API.Payments.EXAMPLE.:443/v1", "HTTP_CONNECTOR_SECRET_PAYMENTS"),
+		key("https://eu.api.payments.example/", "HTTP_CONNECTOR_SECRET_PAYMENTS"),
+		header("https://www.maps-api.example/x", "HTTP_CONNECTOR_SECRET_MAPS"),
+		header("https://maps.example/x", "HTTP_CONNECTOR_SECRET_MAPS"),
 		key("http://127.0.0.1:8080/", "HTTP_CONNECTOR_SECRET_LAN"),
 		key("https://anywhere.example/", "HTTP_CONNECTOR_SECRET_ANY"),
 	} {
@@ -129,12 +129,12 @@ func TestCheckSecretDomains(t *testing.T) {
 		req  httpapi.RequestInput
 		host string
 	}{
-		{key("https://stripe.com/", "HTTP_CONNECTOR_SECRET_STRIPE"), "stripe.com"}, // a parent isn't in the list
-		{key("https://evil.com/", "HTTP_CONNECTOR_SECRET_STRIPE"), "evil.com"},
-		{key("https://api.stripe.com.evil.com/", "HTTP_CONNECTOR_SECRET_STRIPE"), "api.stripe.com.evil.com"},
-		{key("https://evil.com/api.stripe.com", "HTTP_CONNECTOR_SECRET_STRIPE"), "evil.com"},
-		{key("https://evilapi.stripe.com.co/", "HTTP_CONNECTOR_SECRET_STRIPE"), "evilapi.stripe.com.co"},
-		{header("https://api.stripe.com/", "HTTP_CONNECTOR_SECRET_GOOGLE"), "api.stripe.com"}, // another allowed host's secret
+		{key("https://payments.example/", "HTTP_CONNECTOR_SECRET_PAYMENTS"), "payments.example"}, // a parent isn't in the list
+		{key("https://evil.example/", "HTTP_CONNECTOR_SECRET_PAYMENTS"), "evil.example"},
+		{key("https://api.payments.example.evil.example/", "HTTP_CONNECTOR_SECRET_PAYMENTS"), "api.payments.example.evil.example"},
+		{key("https://evil.example/api.payments.example", "HTTP_CONNECTOR_SECRET_PAYMENTS"), "evil.example"},
+		{key("https://evilapi.payments.example.test/", "HTTP_CONNECTOR_SECRET_PAYMENTS"), "evilapi.payments.example.test"},
+		{header("https://api.payments.example/", "HTTP_CONNECTOR_SECRET_MAPS"), "api.payments.example"}, // another allowed host's secret
 		{key("http://localhost:8080/", "HTTP_CONNECTOR_SECRET_LAN"), "localhost"},
 		{key("http://x.127.0.0.1/", "HTTP_CONNECTOR_SECRET_LAN"), "x.127.0.0.1"},
 		{key("http://127.0.0.2/", "HTTP_CONNECTOR_SECRET_LAN"), "127.0.0.2"},
@@ -146,32 +146,32 @@ func TestCheckSecretDomains(t *testing.T) {
 	}
 
 	// A URL with userinfo, which can make another host look like the secret's, is refused.
-	require.ErrorContains(t, a.CheckSecretDomains(key("https://api.stripe.com@evil.com/", "HTTP_CONNECTOR_SECRET_STRIPE")),
+	require.ErrorContains(t, a.CheckSecretDomains(key("https://api.payments.example@evil.example/", "HTTP_CONNECTOR_SECRET_PAYMENTS")),
 		"has a user name or password in it")
 
 	// A variable without a list, such as one set after the Outbound Connector started, isn't sent anywhere.
-	err := a.CheckSecretDomains(key("https://api.stripe.com/", "HTTP_CONNECTOR_SECRET_LATER"))
+	err := a.CheckSecretDomains(key("https://api.payments.example/", "HTTP_CONNECTOR_SECRET_LATER"))
 	require.ErrorContains(t, err, "HTTP_CONNECTOR_SECRET_LATER has no HTTP_CONNECTOR_SECRET_LATER_DOMAINS")
 
 	// Both a key and a header are checked, and each one not allowed is named.
-	req := key("https://api.stripe.com/", "HTTP_CONNECTOR_SECRET_STRIPE")
+	req := key("https://api.payments.example/", "HTTP_CONNECTOR_SECRET_PAYMENTS")
 	req.Headers = &httpapi.RequestInputHeaders{AdditionalProperties: map[string]string{
-		"X-Goog-Api-Key": "HTTP_CONNECTOR_SECRET_GOOGLE",
+		"X-Goog-Api-Key": "HTTP_CONNECTOR_SECRET_MAPS",
 		"X-Lan":          "HTTP_CONNECTOR_SECRET_LAN",
 	}}
 	err = a.CheckSecretDomains(req)
-	require.ErrorContains(t, err, "HTTP_CONNECTOR_SECRET_GOOGLE may not be sent")
+	require.ErrorContains(t, err, "HTTP_CONNECTOR_SECRET_MAPS may not be sent")
 	require.ErrorContains(t, err, "HTTP_CONNECTOR_SECRET_LAN may not be sent")
-	require.NotContains(t, err.Error(), "HTTP_CONNECTOR_SECRET_STRIPE")
+	require.NotContains(t, err.Error(), "HTTP_CONNECTOR_SECRET_PAYMENTS")
 }
 
 // A list's variable can't be sent as a secret, in a query parameter or a header.
 func TestValidate_ListIsNotASecret(t *testing.T) {
-	t.Setenv("HTTP_CONNECTOR_SECRET_STRIPE_DOMAINS", "api.stripe.com")
+	t.Setenv("HTTP_CONNECTOR_SECRET_PAYMENTS_DOMAINS", "api.payments.example")
 	for _, req := range []httpapi.RequestInput{
-		{URL: "https://api.stripe.com/", QueryParams: query("key", "HTTP_CONNECTOR_SECRET_STRIPE_DOMAINS")},
-		{URL: "https://api.stripe.com/", Headers: &httpapi.RequestInputHeaders{
-			AdditionalProperties: map[string]string{"X-Api-Key": "HTTP_CONNECTOR_SECRET_STRIPE_DOMAINS"},
+		{URL: "https://api.payments.example/", QueryParams: query("key", "HTTP_CONNECTOR_SECRET_PAYMENTS_DOMAINS")},
+		{URL: "https://api.payments.example/", Headers: &httpapi.RequestInputHeaders{
+			AdditionalProperties: map[string]string{"X-Api-Key": "HTTP_CONNECTOR_SECRET_PAYMENTS_DOMAINS"},
 		}},
 	} {
 		require.ErrorContains(t, Validate(req), "lists the domains a secret may be sent to; it isn't a secret")
@@ -209,7 +209,7 @@ func TestRequest_HeaderNamesDifferingInCaseRefused(t *testing.T) {
 	a := newWithWindow(testWindow)
 	a.secretDomains = map[string][]string{
 		SecretEnvPrefix + "PERMISSIVE": nil,
-		SecretEnvPrefix + "RESTRICTED": {"api.stripe.com"},
+		SecretEnvPrefix + "RESTRICTED": {"api.payments.example"},
 	}
 	req := httpapi.RequestInput{URL: srv.URL, Headers: &httpapi.RequestInputHeaders{
 		AdditionalProperties: map[string]string{
@@ -279,10 +279,10 @@ func TestParseDomains_RefusesNonHostsAndReportsAll(t *testing.T) {
 // _DOMAIN for _DOMAINS is reported as a misspelling, not as a secret needing a list of its own.
 func TestReadSecretDomains_SingularSuffixIsAMisspelling(t *testing.T) {
 	_, err := ReadSecretDomains([]string{
-		"HTTP_CONNECTOR_SECRET_GOOGLE=AIza",
-		"HTTP_CONNECTOR_SECRET_GOOGLE_DOMAIN=googleapis.com",
+		"HTTP_CONNECTOR_SECRET_MAPS=AIza",
+		"HTTP_CONNECTOR_SECRET_MAPS_DOMAIN=maps-api.example",
 	})
-	require.ErrorContains(t, err, "HTTP_CONNECTOR_SECRET_GOOGLE_DOMAIN looks like a misspelling of HTTP_CONNECTOR_SECRET_GOOGLE_DOMAINS")
+	require.ErrorContains(t, err, "HTTP_CONNECTOR_SECRET_MAPS_DOMAIN looks like a misspelling of HTTP_CONNECTOR_SECRET_MAPS_DOMAINS")
 	require.NotContains(t, err.Error(), "_DOMAIN_DOMAINS")
 
 	// A secret whose own name ends in _DOMAIN, with its list, is fine.
@@ -295,12 +295,12 @@ func TestReadSecretDomains_SingularSuffixIsAMisspelling(t *testing.T) {
 
 func TestCheckSecretsAllowed(t *testing.T) {
 	a := newWithWindow(testWindow)
-	a.domains = []string{"stripe.com", "10.0.0.5"}
+	a.domains = []string{"payments.example", "10.0.0.5"}
 	a.secretDomains = map[string][]string{
-		SecretEnvPrefix + "STRIPE": {"api.stripe.com", "stripe.com"},
-		SecretEnvPrefix + "ANY":    nil,
-		SecretEnvPrefix + "LAN":    {"10.0.0.5", "10.0.0.6"},
-		SecretEnvPrefix + "OTHER":  {"example.com"},
+		SecretEnvPrefix + "PAYMENTS": {"api.payments.example", "payments.example"},
+		SecretEnvPrefix + "ANY":      nil,
+		SecretEnvPrefix + "LAN":      {"10.0.0.5", "10.0.0.6"},
+		SecretEnvPrefix + "OTHER":    {"example.com"},
 	}
 	require.EqualError(t, a.CheckSecretsAllowed(),
 		`HTTP_CONNECTOR_SECRET_LAN_DOMAINS lists "10.0.0.6", which isn't within HTTP_CONNECTOR_ALLOWED_DOMAINS, so the Outbound Connector won't call it`+"\n"+
@@ -333,9 +333,9 @@ func TestCheckSecretDomains_Exclusions(t *testing.T) {
 
 // An exclusion is parsed like any entry, and must be a subdomain of a domain the list allows.
 func TestParseDomains_Exclusions(t *testing.T) {
-	d, err := ParseDomains(AllowedDomainsEnvVar, "MyDomain.foo, !SubDomain.mydomain.foo., ! other.mydomain.foo", true)
+	d, err := ParseDomains(AllowedDomainsEnvVar, "MyDomain.test, !SubDomain.mydomain.test., ! other.mydomain.test", true)
 	require.NoError(t, err)
-	require.Equal(t, []string{"mydomain.foo", "!subdomain.mydomain.foo", "!other.mydomain.foo"}, d)
+	require.Equal(t, []string{"mydomain.test", "!subdomain.mydomain.test", "!other.mydomain.test"}, d)
 
 	for v, want := range map[string]string{
 		"!sub.example.com":                    "has only exclusions",
@@ -359,16 +359,16 @@ func TestParseDomains_Exclusions(t *testing.T) {
 // be filled in, or would match a shorter variable's name. Its list's name is reported too.
 func TestReadSecretDomains_NameNotUpperCase(t *testing.T) {
 	_, err := ReadSecretDomains([]string{
-		"HTTP_CONNECTOR_SECRET_Stripe=sk_never_shown",
-		"HTTP_CONNECTOR_SECRET_Stripe_DOMAINS=api.stripe.com",
+		"HTTP_CONNECTOR_SECRET_Payments=sk_never_shown",
+		"HTTP_CONNECTOR_SECRET_Payments_DOMAINS=api.payments.example",
 		"HTTP_CONNECTOR_SECRET_JIRA-KEY=k",
-		"HTTP_CONNECTOR_SECRET_JIRA-KEY_DOMAINS=example.atlassian.net",
+		"HTTP_CONNECTOR_SECRET_JIRA-KEY_DOMAINS=jira.example.com",
 		"HTTP_CONNECTOR_SECRET_OK_2=k",
 		"HTTP_CONNECTOR_SECRET_OK_2_DOMAINS=example.com",
 	})
 	require.EqualError(t, err,
 		`HTTP_CONNECTOR_SECRET_JIRA-KEY: after HTTP_CONNECTOR_SECRET_, a secret's name may use only A-Z, 0-9 and _, so a request can name it; rename it`+"\n"+
-			`HTTP_CONNECTOR_SECRET_Stripe: after HTTP_CONNECTOR_SECRET_, a secret's name may use only A-Z, 0-9 and _, so a request can name it; rename it`)
+			`HTTP_CONNECTOR_SECRET_Payments: after HTTP_CONNECTOR_SECRET_, a secret's name may use only A-Z, 0-9 and _, so a request can name it; rename it`)
 	require.NotContains(t, err.Error(), "never_shown")
 }
 

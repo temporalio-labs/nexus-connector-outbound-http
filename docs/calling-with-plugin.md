@@ -68,10 +68,19 @@ Set the API key to the **name** of an `HTTP_CONNECTOR_SECRET_*` variable, and th
 the key in its place ([API keys and secrets](usage.md#api-keys-and-secrets)):
 
 ```go
-func ChargeCard(ctx context.Context, in ChargeInput) error {
-    stripe.SetHTTPClient(httpclient.ForActivity(ctx))
-    stripe.Key = "HTTP_CONNECTOR_SECRET_STRIPE" // the variable's name, not the key
-    ...
+func LatestRelease(ctx context.Context, owner, repo string) (string, error) {
+    gh, err := github.NewClient( // github.com/google/go-github
+        github.WithHTTPClient(httpclient.ForActivity(ctx)),
+        github.WithAuthToken("HTTP_CONNECTOR_SECRET_GITHUB"), // the variable's name, not the token
+    )
+    if err != nil {
+        return "", err
+    }
+    release, _, err := gh.Repositories.GetLatestRelease(ctx, owner, repo)
+    if err != nil {
+        return "", httpclient.ActivityError(err)
+    }
+    return release.GetTagName(), nil
 }
 ```
 
