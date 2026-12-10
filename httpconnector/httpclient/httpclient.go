@@ -22,7 +22,7 @@
 //     string.
 //   - An Authorization header must name a secret: it holds the name of an HTTP_CONNECTOR_SECRET_*
 //     variable on the Outbound Connector, which puts the key in its place, as in
-//     "Bearer HTTP_CONNECTOR_SECRET_STRIPE" or just the name (sent as Bearer). Any other credential
+//     "Bearer HTTP_CONNECTOR_SECRET_GITHUB" or just the name (sent as Bearer). Any other credential
 //     would be stored in workflow history, visible to anyone who can read it, so the request fails
 //     before anything starts. A basic auth header, as SetBasicAuth makes, is decoded and passed on
 //     as "Basic user:NAME", which the Outbound Connector encodes again. A key in a query parameter
@@ -627,7 +627,7 @@ func authorization(v string) (string, error) {
 		"the Authorization header doesn't name an "+httpconnector.SecretEnvPrefix+"* variable, so the credential would be stored in "+
 			"workflow history and visible to anyone who can read it; nothing was sent. Set the API key to the name of an "+
 			httpconnector.SecretEnvPrefix+"* variable on the Outbound Connector, such as "+httpconnector.SecretEnvPrefix+
-			"STRIPE: the Outbound Connector puts the key in its place", "", nil)
+			"GITHUB: the Outbound Connector puts the key in its place", "", nil)
 }
 
 // result is the response for req from the connector's out, or its error: a failure whose response

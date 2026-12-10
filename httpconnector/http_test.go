@@ -979,7 +979,7 @@ func TestRequest_BasicAuth(t *testing.T) {
 	})
 	require.Equal(t, creds{"bob", "pw", true}, <-got)
 
-	// The key as the user with an empty password, Stripe-style, is encoded too.
+	// The key as the user with an empty password, as some APIs take it, is encoded too.
 	_, _ = runRequest(t, anySecretHost(newWithWindow(testWindow)), httpapi.RequestInput{
 		URL:     srv.URL,
 		Headers: headers(map[string]string{"Authorization": "Basic " + testSecretVar + ":"}),

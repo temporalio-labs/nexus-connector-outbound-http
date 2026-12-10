@@ -32,8 +32,8 @@ const (
 // connectorClientMakers are the client constructors of the library the Outbound Connector calls
 // its service with, as "import path.Name", which configui must not call itself (see
 // TestNoOwnClient). None here: the Outbound Connector uses net/http, which clientMakers covers. Other
-// repos list theirs, such as "github.com/stripe/stripe-go/v82.NewClient",
-// "github.com/slack-go/slack.New" or "github.com/twmb/franz-go/pkg/kgo.NewClient".
+// repos list theirs, such as "github.com/slack-go/slack.New" or
+// "github.com/twmb/franz-go/pkg/kgo.NewClient".
 var connectorClientMakers = []string{}
 
 // The page gets every variable in the settings list, in order, with what index.html reads, and
