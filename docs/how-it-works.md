@@ -32,12 +32,13 @@ There is no workflow on the Outbound Connector's side. The Nexus operation valid
 | `httpconnector/httpclient/` | The drop-in `*http.Client`: `ForWorkflow`, `ForActivity`, `New`. Each request becomes a `RequestInput` and the connector's operation; see [Calling it with the plugin](calling-with-plugin.md). |
 | `cmd/outbound/` | The Outbound Connector's process: `nexushost.Main(httpconnector.Connector{})`, which checks settings, connects to Temporal, waits for the payload codec, and runs a worker on `NEXUS_TASK_QUEUE`. |
 | `configui/` | The setup page (`make configui`); not part of the Outbound Connector. `configui/gendocs` writes `docs/setup.md`'s tables (`make docs`). |
-| `generated/httpapi/` | Go types for the contract, generated from `http.nexusrpc.yaml` with [nexgen](https://github.com/temporalio/nexgen). Do not edit directly. |
+| `clients/` | The contract, `http.nexusrpc.yaml`, and the [typed clients](../clients/) generated from it with [nexgen](https://github.com/temporalio/nexgen); the connector uses the Go one, `clients/go/httpapi`. Do not edit the generated code. |
 | `version/` | `Version`, the release version; the release workflows tag a release `v<Version>` (see [Releasing](../RELEASING.md)). |
 | `testcaller/` | Test only: `CallerWorkflow` (Nexus directly), `DemoWorkflow` (the three ways), their worker (`worker/`, with the calling plugin), a starter (`starter/`), and the end-to-end tests. |
+| `examples/weather/` | A wrapper for one API: the `WeatherService` Nexus service over `httpconnector`, its worker and end-to-end test. See [Wrap it for one API](wrapping.md). |
 | `nexus-connector-shared/` | Code every Go connector shares: settings, the Temporal client, [encryption](encryption.md), startup, logging, the setup page and more. See its [README](../nexus-connector-shared/README.md). |
 
-At the top level, `http.nexusrpc.yaml` is the contract and `endpoint-description.md` is the endpoint description shown in the Temporal UI.
+At the top level, `endpoint-description.md` is the endpoint description shown in the Temporal UI.
 
 ## Path of a request
 
@@ -55,29 +56,10 @@ At the top level, `http.nexusrpc.yaml` is the contract and `endpoint-description
 
 ## Changing the contract
 
-Edit `http.nexusrpc.yaml`, then run `make generate` and commit the regenerated `generated/httpapi`. CI fails if the generated code is out of date.
+Edit `clients/http.nexusrpc.yaml`, then run `make generate` and commit the regenerated clients in `clients/`. CI fails if the generated code is out of date.
 
 ```bash
 make generate
 ```
 
 The service's and operation's `fqn` values are the names callers use on the wire (`HTTPService` and `request`). Keep them: without them, nexgen would derive `Request` and existing callers would stop working.
-
-## APIs that don't follow the standard
-
-The Outbound Connector decides what to do from the HTTP status code alone. Most APIs follow the standard (a 429 is a rate limit, a 503 is worth retrying, a 404 is not), but some answer `200 OK` and put the real outcome — an error or a rate limit — in the body.
-
-A connector for such an API, or any API-specific wrapper, is a thin shell that uses the HTTP connector's code as a library. The shell has its own Nexus service and operation, its activities call `Send` (or `Request`, which also heartbeats and reports cancellation) as a function inside their own activity (not a cross-service Nexus hop), and after each response they inspect the body:
-
-```go
-resp, err := a.Send(ctx, req)
-if err == nil && bodySaysRateLimited(resp) {
-    return nil, a.ApplyStatus(ctx, req, http.StatusTooManyRequests, resp)
-}
-```
-
-`ApplyStatus` is what `Send` itself does with every response, and works in any context: it marks or clears the rate-limit key, sets the retry delay, and returns the error. So the remapped response is handled exactly as if the endpoint had sent that status. The error message says both (`returned status 200, treated as 429`). The returned error must be returned from the activity unchanged — it carries the retry delay.
-
-Everything a shell needs is exported: `New` (creates the activities and rate-limit cache), `Send`, `Request`, `ApplyStatus`, `Validate`, `CheckDomain`, `ScheduleToClose`, and `ActivityOptions`.
-
-This approach works only for in-process callers. A workflow calling this Outbound Connector's Nexus operation from another namespace cannot reach the Outbound Connector's internal rate-limit cache.

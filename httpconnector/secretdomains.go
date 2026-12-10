@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 )
 
 // SecretDomainsSuffix ends the name of the variable that lists the hosts a secret may be sent to:

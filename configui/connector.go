@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/configui"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/nexushost"

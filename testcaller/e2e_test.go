@@ -16,7 +16,7 @@ import (
 
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/stretchr/testify/require"
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpclient"

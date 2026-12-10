@@ -19,7 +19,7 @@
 package httpcaller
 
 import (
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/callplugin"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"

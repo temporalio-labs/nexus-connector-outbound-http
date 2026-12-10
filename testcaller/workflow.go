@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpclient"
 	"go.temporal.io/sdk/workflow"

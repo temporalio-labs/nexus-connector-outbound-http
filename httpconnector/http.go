@@ -21,7 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nexus-rpc/sdk-go/nexus"
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/connector"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"go.temporal.io/sdk/activity"

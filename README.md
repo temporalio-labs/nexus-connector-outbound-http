@@ -10,7 +10,7 @@ broker, a payment provider, a chat platform, or an HTTP API, without writing tha
 itself. Each connector runs as a Temporal worker and offers its operations through a
 [Nexus](https://docs.temporal.io/nexus) endpoint. Because callers reach the connector through Nexus,
 it is written once and called from any language Temporal supports, with
-[typed clients](docs/clients.md) generated from the connector's contract.
+[typed clients](clients/) generated from the connector's contract.
 
 Running a connector behind a Nexus endpoint also keeps credentials in one place: the connector
 holds the keys, and you decide which namespaces may call which endpoint.
@@ -66,7 +66,7 @@ It also works for:
 
 - **APIs that report errors inside a `200` response.** The connector decides from the status code,
   so such an API needs a small wrapper that checks the body; see
-  [APIs that don't follow the standard](docs/how-it-works.md#apis-that-dont-follow-the-standard).
+  [Change the error handling](docs/wrapping.md#change-the-error-handling).
 - **Data that must stay private.** Your requests and responses can be encrypted whenever they
   aren't on your own workers or the connector, including in Temporal. See
   [Encryption](docs/encryption.md).
@@ -84,16 +84,15 @@ connector unchanged.
 **Wrap it for one API.** The connector is also a Go library (`httpconnector`). A thin layer for one
 API keeps all of its handling (retries, rate limiting, timeouts, secrets, the allowlist) and gives
 callers a typed operation instead, such as `getWeatherByZip(zip) → weather`. Callers never see a URL
-or a key, and the layer exposes only the calls you chose. See
-[APIs that don't follow the standard](docs/how-it-works.md#apis-that-dont-follow-the-standard) for
-the exported functions a wrapper uses.
+or a key, and the layer exposes only the calls you chose. See [Wrap it for one API](docs/wrapping.md),
+which also covers changing the default error handling.
 
 ```
  your namespace                         namespace: connectors
 ┌──────────────────────┐    Nexus     ┌──────────────────────────────────────┐
 │ your workflow        │────────────▶ │ WeatherService.getWeatherByZip       │
 │  getWeatherByZip(zip)│              │   activity: builds the request,      │
-│  → weather           │ ◀─────────── │   httpconnector.Send ──▶ HTTP API    │
+│  → weather           │ ◀─────────── │   httpconnector.Request ──▶ HTTP API │
 └──────────────────────┘              └──────────────────────────────────────┘
 ```
 
@@ -117,8 +116,9 @@ queue, and the list of hosts it may call.
 - [As a Nexus operation](docs/calling-nexus.md), from a workflow in any language.
 - [Through the Go plugin](docs/calling-with-plugin.md), from Go workflows and activities, including
   the drop-in `http.Client`.
-- [Typed clients](docs/clients.md): generating request and response types for Go, Python,
-  TypeScript and Java.
+- [Typed clients](clients/): generated callers for Go, Python, TypeScript, Java and C#.
+- [Wrap it for one API](docs/wrapping.md): a typed, API-specific operation over this connector,
+  including changing the default error handling.
 
 **Usage and encryption**
 

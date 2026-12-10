@@ -7,15 +7,18 @@ mistakes to avoid.
 ## Repo layout
 
 ```
-http.nexusrpc.yaml          the contract (source of truth for the wire format)
 endpoint-description.md     the endpoint description shown in the Temporal UI
 cmd/outbound/               the Outbound Connector's process: nexushost.Main(httpconnector.Connector{})
 httpconnector/              all connector logic; settings.go has every variable it reads
   httpcaller/               the calling plugin for callers' workers, and Request (typed call)
   httpclient/               the drop-in *http.Client: ForWorkflow, ForActivity, New
 configui/                   the setup page (make configui); gendocs/ writes docs/setup.md's tables
-generated/httpapi/          Go types generated from the contract — do not edit
+clients/                    the contract (http.nexusrpc.yaml, source of truth for the wire format) and
+                            the typed clients generated from it; the connector imports clients/go/httpapi
+                            — do not edit generated code
 testcaller/                 test workflows (CallerWorkflow, DemoWorkflow), worker, starter, end-to-end tests
+examples/weather/           a wrapper for one API (WeatherService over httpconnector), its worker and
+                            end-to-end test; docs/wrapping.md walks through it
 version/                    Version, the release version (see RELEASING.md)
 nexus-connector-shared/     code every Go connector shares (settings, Temporal client, encryption,
                             startup, logging, report, deadline, connector, nexushost, callplugin,
@@ -30,6 +33,8 @@ docs/
   errors.md                 telling failures apart, timeouts, rate limiting, known
                             limitations
   testing.md                test workflow and test suites
+  wrapping.md               wrapping the connector in a typed operation for one API, changing the
+                            default error handling (ApplyStatus)
   how-it-works.md           architecture, packages, path of a request, changing the contract
   troubleshooting.md        common errors and fixes
   encryption.md             encrypting every payload with the user's codec (codec server or compiled
@@ -163,9 +168,9 @@ nothing to cancel it. A caller's own `CheckRedirect` makes `http.Client` follow 
 operation per hop, whatever `HTTP_CONNECTOR_ALLOW_REDIRECTS` says (docs/calling-with-plugin.md).
 
 Any language can call with a Nexus client for `HTTPService` on the endpoint
-(docs/calling-nexus.md). Go callers use `generated/httpapi`; `testcaller/workflow.go`
+(docs/calling-nexus.md). Go callers use `clients/go/httpapi`; `testcaller/workflow.go`
 (`CallerWorkflow`, Nexus directly; `DemoWorkflow`, all three ways) is a working example to copy.
-Other languages generate types from `http.nexusrpc.yaml` with nexgen (docs/clients.md; `make clients` shows all four languages).
+Other languages use the generated callers in `clients/` (clients/README.md).
 
 ```go
 c := workflow.NewNexusClient("http-endpoint", httpapi.HTTPService.ServiceName)
@@ -346,8 +351,7 @@ field.
 ### Commands
 
 ```bash
-make clients    # generate Go, Python, TypeScript and Java callers into .build/clients/ (not committed)
-make generate   # regenerate generated/httpapi from http.nexusrpc.yaml (downloads the pinned nexgen into .build/)
+make generate   # regenerate every client in clients/ from clients/http.nexusrpc.yaml (downloads the pinned nexgen into .build/)
 make docs       # regenerate docs/setup.md's tables of environment variables (httpconnector/settings.go, nexushost)
 make configui   # serve the setup page on http://localhost:8090
 make test       # go test -race; includes testcaller's end-to-end test, which needs the temporal CLI
@@ -360,8 +364,8 @@ go test -short ./...                                           # skip the end-to
 
 ### Rules for changes
 
-- The contract is `http.nexusrpc.yaml`. After editing it, run `make generate` and commit
-  `generated/httpapi`; CI fails if it is stale. Never edit generated code. The service and
+- The contract is `clients/http.nexusrpc.yaml`. After editing it, run `make generate` and commit
+  `clients/`; CI fails if it is stale. Never edit generated code. The service and
   operation `fqn`s pin the wire names `HTTPService`/`request`; without them nexgen would derive
   `Request`. Keep them. Optional fields are pointers; `method` has a
   `MethodOrDefault()` accessor. The generated `MarshalJSON`/`UnmarshalJSON` validate against the
@@ -387,9 +391,10 @@ go test -short ./...                                           # skip the end-to
   `httpconnector.New(httpconnector.ConfigFrom(vals), env)`. `ApplyStatus`, `Send`,
   `Validate`, `CheckDomain`, `ScheduleToClose`, `MaxDuration`, `ActivityOptions`, `RateLimitKey`,
   `InvalidRequestError`, `SecretEnvPrefix`, `SecretDomainsSuffix`, `CheckSecretDomains`, `ConfigFrom`, `RateLimitMinutesEnvVar`, `MaxDurationEnvVar`, `AttemptTimeoutEnvVar`, `AllowRedirectsEnvVar` and `DisableAllowlist` are
-  exported on purpose, though only the package uses them: they are
-  the Outbound Connector's API for code that registers or calls the connector its own way. Don't
-  unexport them.
+  exported on purpose, though few are used outside the package: they are
+  the Outbound Connector's API for code that registers or calls the connector its own way, such as
+  `examples/weather` (docs/wrapping.md: `Connector`, `New`, `ConfigFrom`, `Request`, `ApplyStatus`,
+  `ScheduleToClose`, `ActivityOptions`). Don't unexport them.
 - The callers' API: `httpcaller.Plugin(endpoint) worker.Plugin` (panics on an empty endpoint),
   `httpcaller.Endpoint(workflow.Context)`, `httpcaller.Request(workflow.Context, httpapi.RequestInput,
   workflow.NexusOperationOptions)`; `httpclient.ForWorkflow(workflow.Context)`,
@@ -426,7 +431,7 @@ go test -short ./...                                           # skip the end-to
 See [docs/how-it-works.md](docs/how-it-works.md) for the full package guide and the path of a
 request through the code.
 
-- `http.nexusrpc.yaml` — the contract; `generated/httpapi` is generated from it.
+- `clients/http.nexusrpc.yaml` — the contract; every client in `clients/` is generated from it.
 - `httpconnector/` — nearly all logic.
   - `settings.go`: `Connector` (`Command`, `Settings`: the sections and `TemporalDocs`, `New`),
     `ConfigFrom(vals)`, and every variable the connector reads, with the shared parse functions

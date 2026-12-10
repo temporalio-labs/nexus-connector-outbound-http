@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 )
 
 // redact replaces every secret in s with [REDACTED], in each form it can take in a response or an

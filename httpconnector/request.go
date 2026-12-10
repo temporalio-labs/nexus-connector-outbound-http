@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"golang.org/x/net/http/httpguts"
 )

@@ -3,7 +3,7 @@ package httpconnector
 import (
 	"time"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"go.temporal.io/sdk/temporal"
 )
 

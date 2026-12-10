@@ -19,7 +19,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/temporalio/nexus-connector-outbound-http/generated/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/testcaller"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
