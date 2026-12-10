@@ -2,8 +2,8 @@
 
 ## Handling errors
 
-The Outbound Connector's errors are ordinary Temporal errors, with no custom error types. To handle
-one:
+The Outbound Connector's errors are ordinary `ApplicationError`s. Each has a `Type` — one of the
+`httpcaller.ErrorType*` constants in Go, or the same string in other languages. To handle one:
 
 - **Check whether it is retryable.** A retryable failure, such as a 503 or a network error, has
   already been retried until shortly before your operation's timeout, so you get the last failure.
@@ -29,6 +29,12 @@ if errors.As(err, &appErr) {
     } else {
         // retried until the operation's timeout ran out; out is the last response
     }
+    // appErr.Type() is one of httpcaller.ErrorType* — e.g.:
+    switch appErr.Type() {
+    case httpcaller.ErrorTypeHTTPError:    // non-2xx; out.StatusCode has the status
+    case httpcaller.ErrorTypeRateLimited:  // 429; retried after the window
+    case httpcaller.ErrorTypeRequestFailed: // network error or timeout
+    }
 }
 ```
 
@@ -45,6 +51,7 @@ except NexusOperationError as err:
         cause = cause.__cause__  # past a timeout error
     if cause is not None:
         out = cause.details[0]  # the RequestOutput, as a dict: out["statusCode"], out["body"]
+        # cause.type is one of "HTTPError", "RateLimited", "RequestFailed", etc.
         if cause.non_retryable:
             ...  # a final answer, such as a 404
 ```
@@ -64,6 +71,7 @@ try {
   }
   if (cause instanceof ApplicationFailure) {
     const out = cause.details?.[0] as { statusCode: number; body: string }; // the RequestOutput
+    // cause.type is one of "HTTPError", "RateLimited", "RequestFailed", etc.
     if (cause.nonRetryable) {
       // a final answer, such as a 404
     }

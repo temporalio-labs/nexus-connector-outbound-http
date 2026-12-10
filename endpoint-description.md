@@ -5,7 +5,8 @@ service has one operation, `request`. It takes a description of the request (URL
 headers, query parameters, body; an API key by the name of its `HTTP_CONNECTOR_SECRET_*`
 variable in a header or query parameter value, never the key) and returns the response (status, headers, body).
 
-Failures are `ApplicationError`s with an empty type. Their one detail is a `RequestOutput`: the
+Failures are `ApplicationError`s whose type says what failed (`InvalidRequest`, `RateLimited`,
+`HTTPError`, `RedirectRefused`, `ResponseUnusable` or `RequestFailed`). Their one detail is a `RequestOutput`: the
 response, or `statusCode` 0 when no response was received. `NonRetryable` failures (such as a 404)
 are final; the others (5xx, network errors, timeouts, 429) are retried until 10 seconds before your
 Nexus operation times out, then the operation fails with the last error. With no timeout, or a

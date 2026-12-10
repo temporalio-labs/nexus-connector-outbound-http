@@ -148,7 +148,7 @@ func TestEndToEnd(t *testing.T) {
 		_, err := callWithTimeout(t, httpapi.RequestInput{URL: srv.URL}, timeout)
 		var appErr *temporal.ApplicationError
 		require.ErrorAs(t, err, &appErr)
-		require.Empty(t, appErr.Type())
+		require.Equal(t, httpcaller.ErrorTypeHTTPError, appErr.Type())
 		require.False(t, appErr.NonRetryable())
 		require.Contains(t, appErr.Message(), "returned status 503")
 		var out httpapi.RequestOutput
@@ -172,7 +172,7 @@ func TestEndToEnd(t *testing.T) {
 		require.ErrorAs(t, err, &opErr)
 		var appErr *temporal.ApplicationError
 		require.ErrorAs(t, err, &appErr)
-		require.Empty(t, appErr.Type())
+		require.Equal(t, httpcaller.ErrorTypeHTTPError, appErr.Type())
 		require.True(t, appErr.NonRetryable())
 		var resp httpapi.RequestOutput
 		require.NoError(t, appErr.Details(&resp))
@@ -302,11 +302,11 @@ func TestEndToEnd(t *testing.T) {
 }
 
 // requireRejected asserts that appErr, the cause of a BAD_REQUEST handler error, is a
-// non-retryable ApplicationError with an empty Type and an empty RequestOutput (StatusCode 0) as
-// its detail.
+// non-retryable InvalidRequest ApplicationError with an empty RequestOutput (StatusCode 0) as its
+// detail.
 func requireRejected(t *testing.T, appErr *temporal.ApplicationError) {
 	t.Helper()
-	require.Empty(t, appErr.Type())
+	require.Equal(t, httpcaller.ErrorTypeInvalidRequest, appErr.Type())
 	require.True(t, appErr.NonRetryable())
 	var out httpapi.RequestOutput
 	require.NoError(t, appErr.Details(&out))

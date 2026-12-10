@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
@@ -99,12 +100,13 @@ func appErr(t *testing.T, err error) *temporal.ApplicationError {
 	return ae
 }
 
-// requireKind asserts that ae is a connector error of kind: an empty Type, NonRetryable only for
+// requireKind asserts that ae is a connector error of kind: one of httpcaller's types, NonRetryable only for
 // kindFinal, NextRetryDelay only for kindRateLimited, and exactly one detail, a RequestOutput,
 // which it returns.
 func requireKind(t *testing.T, kind failureKind, ae *temporal.ApplicationError) httpapi.RequestOutput {
 	t.Helper()
-	require.Empty(t, ae.Type(), "connector errors have no Type")
+	require.Contains(t, []string{httpcaller.ErrorTypeInvalidRequest, httpcaller.ErrorTypeRateLimited, httpcaller.ErrorTypeHTTPError,
+		httpcaller.ErrorTypeRedirectRefused, httpcaller.ErrorTypeResponseUnusable, httpcaller.ErrorTypeRequestFailed}, ae.Type())
 	require.Equal(t, kind == kindFinal, ae.NonRetryable(), "NonRetryable")
 	if kind == kindRateLimited {
 		require.Positive(t, ae.NextRetryDelay(), "NextRetryDelay")

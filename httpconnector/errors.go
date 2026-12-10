@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
 	"go.temporal.io/sdk/temporal"
 )
 
-// Every failure the Outbound Connector returns is an ApplicationError with an empty Type, told
-// apart only by Temporal's own classification:
+// Every failure the Outbound Connector returns is an ApplicationError whose Type is one of
+// httpcaller's error types, saying what failed. Whether and when it is retried is Temporal's own
+// classification:
 //
 //   - NonRetryable: the request can't be made, or the endpoint's answer won't change if it is sent
 //     again (most 4xx, 501, 505, 511, a 3xx that wasn't followed, a body over maxResponseBytes, a
@@ -40,7 +42,7 @@ const (
 // InvalidRequestError is the non-retryable error for a request that can't be made, so it was
 // never sent. Its detail is an empty RequestOutput.
 func InvalidRequestError(err error) error {
-	return finalError(err.Error(), httpapi.RequestOutput{})
+	return finalError(httpcaller.ErrorTypeInvalidRequest, err.Error(), httpapi.RequestOutput{})
 }
 
 // Retry delays. Retryable errors without NextRetryDelay leave the delay to the activity's retry
@@ -50,27 +52,27 @@ func InvalidRequestError(err error) error {
 // too, so a retryable error after a few rate-limited attempts waits the full 5m: after a 429, that
 // is welcome.
 
-// finalError is a non-retryable error with out as its detail.
-func finalError(msg string, out httpapi.RequestOutput) error {
-	return temporal.NewApplicationErrorWithOptions(msg, "", temporal.ApplicationErrorOptions{
+// finalError is a non-retryable error of errType with out as its detail.
+func finalError(errType, msg string, out httpapi.RequestOutput) error {
+	return temporal.NewApplicationErrorWithOptions(msg, errType, temporal.ApplicationErrorOptions{
 		NonRetryable: true,
 		Details:      []any{out},
 	})
 }
 
-// rateLimitedError is a retryable error whose next attempt waits for wait instead of the retry
-// policy's backoff, with out as its detail.
+// rateLimitedError is a retryable RateLimited error whose next attempt waits for wait instead of
+// the retry policy's backoff, with out as its detail.
 func rateLimitedError(msg string, wait time.Duration, out httpapi.RequestOutput) error {
-	return temporal.NewApplicationErrorWithOptions(msg, "", temporal.ApplicationErrorOptions{
+	return temporal.NewApplicationErrorWithOptions(msg, httpcaller.ErrorTypeRateLimited, temporal.ApplicationErrorOptions{
 		NextRetryDelay: wait,
 		Details:        []any{out},
 	})
 }
 
-// retryableError is a retryable error, retried with the retry policy's backoff, with out as its
-// detail.
-func retryableError(msg string, out httpapi.RequestOutput) error {
-	return temporal.NewApplicationErrorWithOptions(msg, "", temporal.ApplicationErrorOptions{
+// retryableError is a retryable error of errType, retried with the retry policy's backoff, with out
+// as its detail.
+func retryableError(errType, msg string, out httpapi.RequestOutput) error {
+	return temporal.NewApplicationErrorWithOptions(msg, errType, temporal.ApplicationErrorOptions{
 		Details: []any{out},
 	})
 }

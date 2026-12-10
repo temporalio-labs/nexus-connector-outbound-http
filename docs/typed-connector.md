@@ -115,8 +115,8 @@ if errors.As(err, &appErr) && appErr.Details(&out) == nil {
   `ApplyStatus` also handles an API that answers `200` with an error in the body: call it with the
   status the body means.
 - **Your own error**, for an outcome callers should handle: a non-retryable `ApplicationError` with a
-  `Type`, which callers check. The connector's own errors have an empty `Type`, so a `Type` is
-  always the typed connector's.
+  `Type`, which callers check. The connector's errors use `httpcaller.ErrorType*` names; use a
+  distinct name so callers can tell them apart.
 
   ```go
   var appErr *temporal.ApplicationError

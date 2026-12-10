@@ -304,9 +304,11 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
 
 ## Errors
 
-There are no custom error types. Every failure is an `ApplicationError` with an empty `Type`;
-callers find it with `errors.As` and tell failures apart with Temporal's own classification:
+Every failure is an `ApplicationError`; callers find it with `errors.As` and tell failures apart
+by its `Type()` (a `httpcaller.ErrorType*` constant; the same string in other languages) and
+Temporal's own classification:
 
+- `Type()`: the kind of failure, one of the `httpcaller.ErrorType*` constants (see the table);
 - the `HandlerError` type: `BAD_REQUEST` for a request rejected at start, with no activity; its
   message is the reason (`handler error (BAD_REQUEST): <reason>`), which the Outbound Connector also logs;
 - `NonRetryable()`; a retryable failure is retried until shortly before the caller's timeout, then
@@ -315,15 +317,15 @@ callers find it with `errors.As` and tell failures apart with Temporal's own cla
   `statusCode` 0 when no response was received (`durationMillis` set if the request was sent; status
   and headers set when a response started but couldn't be used, such as a body over 2 MiB).
 
-| Failure | Retried | `statusCode` |
-|---|---|---|
-| Can't be made: bad URL, a caller timeout under one attempt + 10s, a host not in the allowed domains, a secret whose `_DOMAINS` list doesn't hold the host, invalid header name or value, two header names differing only in case, a named secret variable unset or empty (or a `_DOMAINS` list named as one). A `Host`, `Content-Length` or `Transfer-Encoding` header that would be changed; an IP host followed by a dot. Caught at start: `BAD_REQUEST` handler error with this as its message and cause, no activity. | No (`NonRetryable`) | 0 |
-| A status resending won't change: 4xx not listed below, 501, 505, 511, an unfollowed 3xx (including https → http), any other non-2xx; a redirect to a host not in the allowed domains (message `redirected to "<host>", which is not on the Outbound Connector's list of allowed domains`, detail the 3xx with its `Location`); a redirect to a scheme other than http(s) or to a URL with a user name or password. | No (`NonRetryable`) | the status |
-| A body over 2 MiB, or a 2xx whose body isn't UTF-8 (message: the server received the request). | No (`NonRetryable`) | the status, no body |
-| A TLS certificate that doesn't verify. | No (`NonRetryable`) | 0 |
-| 408, 409, 420, 421, 423, 424, 425, other 5xx. | Backoff 5s×3 up to 5m (5s, 15s, 45s, 2m15s, 5m, …) | the status |
-| Network errors, timeouts, more than 10 redirects. | Backoff, as above | 0, or the last redirect's |
-| 429, or the key is in the rate-limit cache (not sent). | After the window, or a shorter `Retry-After`: `NextRetryDelay` | 429, or 0 if not sent |
+| Failure | Retried | `statusCode` | `Type()` |
+|---|---|---|---|
+| Can't be made: bad URL, a caller timeout under one attempt + 10s, a host not in the allowed domains, a secret whose `_DOMAINS` list doesn't hold the host, invalid header name or value, two header names differing only in case, a named secret variable unset or empty (or a `_DOMAINS` list named as one). A `Host`, `Content-Length` or `Transfer-Encoding` header that would be changed; an IP host followed by a dot. Caught at start: `BAD_REQUEST` handler error with this as its message and cause, no activity. | No (`NonRetryable`) | 0 | `InvalidRequest` |
+| A status resending won't change: 4xx not listed below, 501, 505, 511, an unfollowed 3xx (including https → http), any other non-2xx; a redirect to a host not in the allowed domains (message `redirected to "<host>", which is not on the Outbound Connector's list of allowed domains`, detail the 3xx with its `Location`); a redirect to a scheme other than http(s) or to a URL with a user name or password. | No (`NonRetryable`) | the status | `HTTPError`; `RedirectRefused` for the redirect sub-cases |
+| A body over 2 MiB, or a 2xx whose body isn't UTF-8 (message: the server received the request). | No (`NonRetryable`) | the status, no body | `ResponseUnusable` |
+| A TLS certificate that doesn't verify. | No (`NonRetryable`) | 0 | `RequestFailed` |
+| 408, 409, 420, 421, 423, 424, 425, other 5xx. | Backoff 5s×3 up to 5m (5s, 15s, 45s, 2m15s, 5m, …) | the status | `HTTPError` |
+| Network errors, timeouts, more than 10 redirects. | Backoff, as above | 0, or the last redirect's | `RequestFailed` |
+| 429, or the key is in the rate-limit cache (not sent). | After the window, or a shorter `Retry-After`: `NextRetryDelay` | 429, or 0 if not sent | `RateLimited` |
 
 ```go
 var handlerErr *nexus.HandlerError
@@ -339,6 +341,7 @@ case errors.As(err, &appErr):
     } else {
         // retried until the caller's timeout; out is the last attempt's
     }
+    // appErr.Type() is a httpcaller.ErrorType* constant; e.g. ErrorTypeHTTPError, ErrorTypeRateLimited
 }
 ```
 
@@ -469,7 +472,7 @@ request through the code.
     headers that name a secret), `Validate`, `RateLimitKey` (method + URL + the names `requestSecretVars`
     finds, after the user of a plain basic `Authorization`, `basicUser`), `secrets(req)`.
   - `errors.go`: `failureKind`, `InvalidRequestError` (exported, for code that calls the connector its own way),
-    and the constructors, each with an empty Type and exactly one `RequestOutput` detail:
+    and the constructors, each with its `httpcaller.ErrorType*` Type and exactly one `RequestOutput` detail:
     `finalError` is NonRetryable; `retryableError` leaves the delay to the retry policy;
     `rateLimitedError` sets `NextRetryDelay` to the rest of the window, or a 429's shorter
     `Retry-After`. There is no loop in the activity.
@@ -525,10 +528,11 @@ request through the code.
     in step: ours must strip whenever Go's does. Any new way the Outbound Connector puts a secret into a
     header must be added to `secretHeaders` so a redirect drops it.
 - Every error carries exactly one detail, a `RequestOutput`: the response for a non-2xx, else
-  `StatusCode` 0 with what is known (`TestErrors_EmptyTypeAndOneRequestOutput` walks every kind). A
+  `StatusCode` 0 with what is known (`TestErrors_TypeAndOneRequestOutput` walks every kind). A
   body over `maxResponseBytes` (2 MiB) is non-retryable, with the status and headers but no body,
   whatever the status; so is a 2xx whose body isn't UTF-8 (`Send` logs it, with the first
-  `logBodyBytes` escaped and redacted), while another status keeps its result without the body. Never give an error a `Type`.
+  `logBodyBytes` escaped and redacted), while another status keeps its result without the body. Every
+  error gets a `httpcaller.ErrorType*` Type; add a constant for a new kind of failure.
 - `describe.go`: `Describe`, the allowlist and secret lines (also the setup page's), and
   `Report(env)`, the connector's part of the startup report: its sections, with `report.Env`
   marking defaults, and its behaviour lines (what it serves, `activityLine`, `Describe`'s lines).
