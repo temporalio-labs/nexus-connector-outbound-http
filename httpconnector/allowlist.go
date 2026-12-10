@@ -13,8 +13,8 @@ import (
 
 // AllowedDomainsEnvVar names the environment variable on the Outbound Connector that limits which
 // hosts requests can go to: a comma-separated list of domains, such as
-// "temporal.io, api.stripe.com". A domain allows itself and its subdomains. An entry with a leading
-// Exclude, such as "!internal.temporal.io", excludes that host and its subdomains, whatever the
+// "example.com, api.github.com". A domain allows itself and its subdomains. An entry with a leading
+// Exclude, such as "!internal.example.com", excludes that host and its subdomains, whatever the
 // order of the entries. It is required: unset
 // or empty, the Outbound Connector doesn't start. Set to DisableAllowlist, any host is allowed. When redirects
 // are followed (AllowRedirectsEnvVar), every redirect is checked too: one to a host that isn't

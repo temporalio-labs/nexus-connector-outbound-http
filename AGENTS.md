@@ -17,8 +17,9 @@ clients/                    the contract (http.nexusrpc.yaml, source of truth fo
                             the typed clients generated from it; the connector imports clients/go/httpapi
                             — do not edit generated code
 testcaller/                 test workflows (CallerWorkflow, DemoWorkflow), worker, starter, end-to-end tests
-examples/weather/           a wrapper for one API (WeatherService over httpconnector), its worker and
-                            end-to-end test; docs/wrapping.md walks through it
+examples/github/            a typed connector for one API (GitHubService over httpconnector, GitHub's
+                            REST API), its worker and end-to-end test against a local fake;
+                            docs/typed-connector.md walks through it
 version/                    Version, the release version (see RELEASING.md)
 nexus-connector-shared/     code every Go connector shares (settings, Temporal client, encryption,
                             startup, logging, report, deadline, connector, nexushost, callplugin,
@@ -33,7 +34,7 @@ docs/
   errors.md                 telling failures apart, timeouts, rate limiting, known
                             limitations
   testing.md                test workflow and test suites
-  wrapping.md               wrapping the connector in a typed operation for one API, changing the
+  typed-connector.md        building a typed connector for one API on this one, changing the
                             default error handling (ApplyStatus)
   how-it-works.md           architecture, packages, path of a request, changing the contract
   troubleshooting.md        common errors and fixes
@@ -112,9 +113,9 @@ own task queue, or the same configuration if they are meant to share work.
    ```bash
    export TEMPORAL_NAMESPACE=connectors   # required; the endpoint's target namespace
    export NEXUS_TASK_QUEUE=nexus-connector-outbound-http   # required; the endpoint's target task queue
-   export HTTP_CONNECTOR_ALLOWED_DOMAINS="httpbin.org"   # required; or "DISABLE ALLOWLIST"
-   export HTTP_CONNECTOR_SECRET_WEATHER=...   # only the key, no scheme; any keys callers will name,
-   export HTTP_CONNECTOR_SECRET_WEATHER_DOMAINS=api.weatherapi.com   # each with its hosts
+   export HTTP_CONNECTOR_ALLOWED_DOMAINS="api.github.com"   # required; or "DISABLE ALLOWLIST"
+   export HTTP_CONNECTOR_SECRET_GITHUB=...   # only the key, no scheme; any keys callers will name,
+   export HTTP_CONNECTOR_SECRET_GITHUB_DOMAINS=api.github.com   # each with its hosts
    go run ./cmd/outbound
    ```
 
@@ -135,7 +136,7 @@ own task queue, or the same configuration if they are meant to share work.
    | `HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS` | Optional. Whole seconds ≥ 10, default 60. One attempt's `StartToCloseTimeout`; each HTTP request times out 5s sooner. A caller's Nexus timeout must be more than this + 10s (what it has left on arrival must be at least that). Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_MAX_DURATION_MINUTES` | Optional. Whole minutes ≥ 1, default 1500 (25h). The longest a call retries, when the caller's timeout is longer or unset. Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_ALLOW_REDIRECTS` | Optional. `true` or `false` (anything `strconv.ParseBool` takes), default `false`: no redirect is followed, even on the same host. Any other value makes the Outbound Connector exit at startup. |
-   | `HTTP_CONNECTOR_ALLOWED_DOMAINS` | **Required.** Comma-separated domains, e.g. `temporal.io, api.stripe.com`; spaces ignored. Each allows itself and its subdomains; an entry starting with `!` (`Exclude`), such as `!internal.temporal.io`, excludes that host and its subdomains whatever the order, and must be a subdomain of a listed domain. `DISABLE ALLOWLIST` (`DisableAllowlist`, any case) as the whole value allows any host. Unset or empty, or an entry that isn't a bare domain of at least two labels (scheme, port, path, `*`, empty, a single label such as `com` or `localhost`, a partial IPv4 address such as `10.0`, `0.0.0.0`, or a label starting or ending with `-`), makes the Outbound Connector exit at startup, listing every bad entry. An IPv4 entry matches only that address. |
+   | `HTTP_CONNECTOR_ALLOWED_DOMAINS` | **Required.** Comma-separated domains, e.g. `example.com, api.github.com`; spaces ignored. Each allows itself and its subdomains; an entry starting with `!` (`Exclude`), such as `!internal.example.com`, excludes that host and its subdomains whatever the order, and must be a subdomain of a listed domain. `DISABLE ALLOWLIST` (`DisableAllowlist`, any case) as the whole value allows any host. Unset or empty, or an entry that isn't a bare domain of at least two labels (scheme, port, path, `*`, empty, a single label such as `com` or `localhost`, a partial IPv4 address such as `10.0`, `0.0.0.0`, or a label starting or ending with `-`), makes the Outbound Connector exit at startup, listing every bad entry. An IPv4 entry matches only that address. |
    | `LOG_LEVEL`, `LOG_FORMAT` | Optional. `debug`, `info` (default), `warn` or `error`; `text` (default) or `json`. Any other value makes the Outbound Connector exit at startup. The startup report stays plain text. |
    | `TEMPORAL_*` | As above. `TEMPORAL_NAMESPACE` is required unless the profile file sets the namespace. Every one `envconfig` reads is in `settings.Temporal`'s section. |
    | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Optional, read by Go itself (and lower case when upper is unset or empty), not the Outbound Connector's code. Requests use them; the gRPC connection to Temporal uses `HTTPS_PROXY` and `NO_PROXY`. |
@@ -273,7 +274,7 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
   what it will do: take Nexus requests on the task queue, serve `HTTPService`, how each call runs (`Run each call as a standalone activity, ...`), the allowlist (`Only calls to
   these domains are allowed (HTTP_CONNECTOR_ALLOWED_DOMAINS): ...`, or `Calls to any domain are
   allowed: the allowlist is disabled ...`), then one line per secret (`Secret
-  HTTP_CONNECTOR_SECRET_STRIPE may be sent to: api.stripe.com`, or `any allowed domain` / `any
+  HTTP_CONNECTOR_SECRET_GITHUB may be sent to: api.github.com`, or `any allowed domain` / `any
   host` for `DISABLE ALLOWLIST`), or `Secrets: none`. It names variables, never values. Before that
   it checks every variable it reads and the connection to Temporal, and on any failure
   exits with one message, `The Outbound Connector can't start:`, listing all of them.
@@ -282,8 +283,8 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
 
   ```bash
   go run ./testcaller/worker
-  go run ./testcaller/starter                     # GET https://httpbin.org/get, prints the response
-  go run ./testcaller/starter -url https://httpbin.org/status/503 -timeout 10m
+  go run ./testcaller/starter                     # GET GitHub's latest Temporal release (allow api.github.com)
+  go run ./testcaller/starter -url https://api.github.com/repos/temporalio/no-such-repo/releases/latest   # a final 404
   ```
 
   Flags: `-url`, `-method`, `-body`, `-timeout` (the Nexus operation's timeout; none by default),
@@ -393,7 +394,7 @@ go test -short ./...                                           # skip the end-to
   `InvalidRequestError`, `SecretEnvPrefix`, `SecretDomainsSuffix`, `CheckSecretDomains`, `ConfigFrom`, `RateLimitMinutesEnvVar`, `MaxDurationEnvVar`, `AttemptTimeoutEnvVar`, `AllowRedirectsEnvVar` and `DisableAllowlist` are
   exported on purpose, though few are used outside the package: they are
   the Outbound Connector's API for code that registers or calls the connector its own way, such as
-  `examples/weather` (docs/wrapping.md: `Connector`, `New`, `ConfigFrom`, `Request`, `ApplyStatus`,
+  `examples/github` (docs/typed-connector.md: `Connector`, `New`, `ConfigFrom`, `Request`, `ApplyStatus`,
   `ScheduleToClose`, `ActivityOptions`). Don't unexport them.
 - The callers' API: `httpcaller.Plugin(endpoint) worker.Plugin` (panics on an empty endpoint),
   `httpcaller.Endpoint(workflow.Context)`, `httpcaller.Request(workflow.Context, httpapi.RequestInput,
@@ -602,6 +603,9 @@ See [docs/testing.md](docs/testing.md) for how to run the test workflow and the 
   variables masked), the proxy variables refused, the Settings check matching the program's `Load` error line for
   line, a test request with a typed and a kept secret that never come back, the Temporal check
   against a dev server (skipped with `-short`), and `TestNoOwnClient`. `configui/gendocs` fails if docs/setup.md is stale.
+- `examples/github/` — the typed connector end to end against a local fake of GitHub's
+  latest-release endpoint (needs the `temporal` CLI): a release, a 404 as `ReleaseNotFound`, and a
+  rate-limit 403 (`x-ratelimit-remaining: 0`) retried after its `x-ratelimit-reset`.
 - `testcaller/e2e_test.go` — starts a dev server with the `temporal` CLI (skipped if it isn't on
   the PATH, or with `-short`; callbacks and standalone Nexus operations enabled), creates both
   namespaces and the endpoint, runs both workers

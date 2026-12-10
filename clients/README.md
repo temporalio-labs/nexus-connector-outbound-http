@@ -6,11 +6,11 @@ the contract and run `make generate` from the repo root.
 
 | Language | Folder | Package |
 |---|---|---|
-| Go | [`go/httpapi`](go/httpapi) | `github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi` |
-| Python | [`python/httpapi`](python/httpapi) | `httpapi` |
-| TypeScript | [`typescript/httpapi`](typescript/httpapi) | `httpapi` |
-| Java | [`java/io/temporal/connectors/http`](java/io/temporal/connectors/http) | `io.temporal.connectors.http` |
-| C# | [`dotnet`](dotnet) | `Temporalio.Connectors.Http` |
+| Go | [`go/httpapi`](go/httpapi/httpapi.go) | `github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi` |
+| Python | [`python/httpapi`](python/httpapi/__init__.py) | `httpapi` |
+| TypeScript | [`typescript/httpapi`](typescript/httpapi/index.ts) | `httpapi` |
+| Java | [`java/io/temporal/connectors/http`](java/io/temporal/connectors/http/HttpService.java) | `io.temporal.connectors.http` |
+| C# | [`dotnet`](dotnet/Services.cs) | `Temporalio.Connectors.Http` |
 
 To use one, import the Go package or copy its folder into your project; [Calling it through Nexus directly](../docs/calling-nexus.md) shows a call. They need at least the SDK versions in
 nexgen's [SDK requirements](https://github.com/temporalio/nexgen/tree/v0.2.13#sdk-requirements).

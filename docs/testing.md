@@ -5,7 +5,7 @@ Running the test workflow end to end, and running the test suites.
 **This is a good place to get sample code.** [`testcaller/workflow.go`](../testcaller/workflow.go)
 calls the Outbound Connector every way a Go workflow can: `CallerWorkflow` through Nexus directly,
 and `DemoWorkflow` with the calling plugin (`httpcaller.Request`), the drop-in `http.Client`
-(`httpclient.ForWorkflow`) and Nexus directly. [`testcaller/worker`](../testcaller/worker) shows a
+(`httpclient.ForWorkflow`) and Nexus directly. [`testcaller/worker`](../testcaller/worker/main.go) shows a
 worker with the calling plugin, and [`testcaller/e2e_test.go`](../testcaller/e2e_test.go) also calls
 the drop-in client from an activity and from plain Go.
 
@@ -27,39 +27,33 @@ go run ./testcaller/worker
 go run ./testcaller/starter
 ```
 
-This starts `CallerWorkflow` with a GET to `https://httpbin.org/get`, adding the query parameter `source=temporal-nexus` and the header `X-Demo-Header: nexus-connector-outbound-http`. httpbin echoes both back:
+This starts `CallerWorkflow` with a GET to GitHub's latest Temporal release,
+`https://api.github.com/repos/temporalio/temporal/releases/latest` (allow `api.github.com`), adding
+the query parameter `source=temporal-nexus` and the header `X-Demo-Header: nexus-connector-outbound-http`,
+which GitHub ignores. It prints the release:
 
 ```
 2026/10/16 16:35:58 Started workflow http-testcaller-20261016163558
-2026/10/16 16:35:59 Response: 200 OK (664 ms)
-{
-  "args": {
-    "source": "temporal-nexus"
-  },
-  "headers": {
-    ...
-    "X-Demo-Header": "nexus-connector-outbound-http"
-  },
-  ...
-  "url": "https://httpbin.org/get?source=temporal-nexus"
-}
+2026/10/16 16:35:59 Response: 200 OK (412 ms)
+{"url":"https://api.github.com/repos/temporalio/temporal/releases/...","tag_name":"v1...", ...}
 ```
 
-A failed request prints whether it was retried and the HTTP status from its detail (0 when there was no response), such as `Request failed (not retried, status 404): https://httpbin.org/status/404 returned status 404`.
+A failed request prints whether it was retried and the HTTP status from its detail (0 when there was no response), such as `Request failed (not retried, status 404): https://api.github.com/repos/temporalio/no-such-repo/releases/latest returned status 404`.
 
 Starter flags choose a different request:
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-url` | `https://httpbin.org/get` | URL to request |
+| `-url` | `https://api.github.com/repos/temporalio/temporal/releases/latest` | URL to request |
 | `-method` | `GET` | HTTP method |
 | `-body` | (none) | Request body |
 | `-timeout` | (none) | Nexus operation timeout, e.g. `10m`; the Outbound Connector retries until shortly before it. |
 | `-demo` | `false` | Run `DemoWorkflow` instead: GET `-url` three ways and print what each got. |
 
 ```bash
-go run ./testcaller/starter -url https://httpbin.org/post -method POST -body '{"hello":"world"}'
 go run ./testcaller/starter -demo   # the calling plugin, the drop-in http.Client, Nexus directly
+# A POST, to an API you have allowed; api.example.com only stands in for it.
+go run ./testcaller/starter -url https://api.example.com/items -method POST -body '{"name":"widget"}'
 ```
 
 You can also start the workflow directly from the CLI. Its inputs are a `RequestInput` as JSON and the Nexus operation timeout in nanoseconds (0 for none):
@@ -70,7 +64,7 @@ temporal workflow start \
   --task-queue http-testcaller \
   --type CallerWorkflow \
   --workflow-id my-request \
-  --input '{"url":"https://httpbin.org/post","method":"POST","headers":{"Content-Type":"application/json"},"body":"{\"hello\":\"world\"}"}' \
+  --input '{"url":"https://api.github.com/repos/temporalio/temporal/releases/latest","headers":{"Accept":"application/vnd.github+json"}}' \
   --input 0
 
 temporal workflow result --namespace http-testcaller --workflow-id my-request
@@ -80,10 +74,13 @@ temporal workflow result --namespace http-testcaller --workflow-id my-request
 
 | Command | What happens |
 |---|---|
-| `go run ./testcaller/starter -url https://httpbin.org/status/404` | Fails at once, not retried, with status 404. |
+| `go run ./testcaller/starter -url https://api.github.com/repos/temporalio/no-such-repo/releases/latest` | Fails at once, not retried, with status 404. |
 | `go run ./testcaller/starter -url ftp://example.com` | Fails at once, not retried, with status 0: a `BAD_REQUEST` handler error. No activity is started. |
-| `go run ./testcaller/starter -url https://httpbin.org/status/503 -timeout 10m` | Retried with backoff until 10 seconds before the 10 minutes are up, then fails with the last 503. Without the flag it would retry for up to 25 hours. |
-| `go run ./testcaller/starter -url https://httpbin.org/status/429 -timeout 10m` | Retried after the rate-limit window (5 minutes by default), then fails with the last 429 once another window wouldn't fit in the 10 minutes — after about 5 minutes. |
+
+Retried failures need a server that answers `503` or `429` on demand, so the [test
+suites](#test-suites) cover them against local servers: a `503` retried with backoff until shortly
+before the caller's timeout (end to end), and a `429` held back for the rate-limit window. Pass `-timeout`
+(such as `-timeout 10m`) when trying a failing URL yourself, or it retries for up to 25 hours.
 
 While a request is being retried you can inspect it as a standalone activity in the Outbound Connector's namespace (its `TEMPORAL_NAMESPACE`, `connectors` in [Setup](setup.md)):
 

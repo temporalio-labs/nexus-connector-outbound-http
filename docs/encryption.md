@@ -42,6 +42,9 @@ is sent again**, a `POST` included.
 
 ### With a codec compiled in
 
+This means building your own copy of the connector from source, and adding the file again when
+you upgrade. Prefer a codec server unless your codec exists only as Go code.
+
 To skip the codec server, build the Outbound Connector with your codec. Add a file to the `codec`
 package, such as `nexus-connector-shared/codec/mycodec.go`:
 

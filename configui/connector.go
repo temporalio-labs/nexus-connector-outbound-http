@@ -40,7 +40,7 @@ var programs = []configui.Program{{
 	EndpointDescriptionFile: "./endpoint-description.md",
 	TestFields: []configui.TestField{
 		{
-			ID: "url", Kind: "text", Label: "Test request URL", Placeholder: "https://httpbin.org/get",
+			ID: "url", Kind: "text", Label: "Test request URL", Placeholder: "https://api.github.com/repos/temporalio/temporal/releases/latest",
 			Help: "Optional. The Test sends one GET to this URL through the Outbound Connector's own request code, with the " +
 				"settings above, and shows the status or the error. The host must be allowed.",
 		},

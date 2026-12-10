@@ -25,8 +25,8 @@ import (
 )
 
 const (
-	stripe        = httpconnector.SecretEnvPrefix + "STRIPE"
-	stripeDomains = stripe + httpconnector.SecretDomainsSuffix
+	payments        = httpconnector.SecretEnvPrefix + "PAYMENTS"
+	paymentsDomains = payments + httpconnector.SecretDomainsSuffix
 )
 
 // connectorClientMakers are the client constructors of the library the Outbound Connector calls
@@ -40,9 +40,9 @@ var connectorClientMakers = []string{}
 // the values set now, but never a secret's value.
 func TestSettings_JSON(t *testing.T) {
 	h := configui.NewServer(pageTitle, ct.BaseEnv(t, settings.Map{
-		httpconnector.AllowedDomainsEnvVar: "api.stripe.com",
-		stripe:                             "sk_live_never_sent",
-		stripeDomains:                      "api.stripe.com",
+		httpconnector.AllowedDomainsEnvVar: "api.payments.example",
+		payments:                           "sk_live_never_sent",
+		paymentsDomains:                    "api.payments.example",
 		httpconnector.SecretEnvPrefix + "ORPHAN_DOMAINS": "example.com", // a list alone is an instance too
 		"TEMPORAL_API_KEY": "temporal_key_never_sent",
 		"HTTPS_PROXY":      "http://user:proxy_pw_never_sent@proxy.example:8080",
@@ -78,7 +78,7 @@ func TestSettings_JSON(t *testing.T) {
 	require.Equal(t, "Secrets", p.Sections[2].Title)
 	f := p.Sections[2].Families[0]
 	require.Equal(t, httpconnector.SecretEnvPrefix, f.Prefix)
-	require.Equal(t, []string{"ORPHAN", "STRIPE"}, f.Instances)
+	require.Equal(t, []string{"ORPHAN", "PAYMENTS"}, f.Instances)
 	require.Equal(t, settings.InstanceNamePattern, f.NamePattern)
 	require.NotEmpty(t, f.AddButton)
 	require.NotEmpty(t, f.AddHelp)
@@ -88,13 +88,13 @@ func TestSettings_JSON(t *testing.T) {
 	require.Equal(t, []string{"url", "secret"}, []string{p.TestFields[0].ID, p.TestFields[1].ID})
 
 	require.Equal(t, map[string]string{
-		httpconnector.AllowedDomainsEnvVar:               "api.stripe.com",
-		stripeDomains:                                    "api.stripe.com",
+		httpconnector.AllowedDomainsEnvVar:               "api.payments.example",
+		paymentsDomains:                                  "api.payments.example",
 		httpconnector.SecretEnvPrefix + "ORPHAN_DOMAINS": "example.com",
 		"TEMPORAL_CONFIG_FILE":                           filepath.Join(filepath.Dir(page.TemporalProfile.File), "none.toml"),
 	}, page.Values)
 	require.Equal(t, map[string]bool{
-		stripe: true, httpconnector.SecretEnvPrefix + "ORPHAN": false, "TEMPORAL_API_KEY": true,
+		payments: true, httpconnector.SecretEnvPrefix + "ORPHAN": false, "TEMPORAL_API_KEY": true,
 		"TEMPORAL_CODEC_AUTH": false, "TEMPORAL_TLS_CLIENT_KEY_DATA": false,
 	}, page.SecretsSet)
 
@@ -142,7 +142,7 @@ func TestTest_ReportsEverySettingsProblemAsStartupDoes(t *testing.T) {
 		httpconnector.AllowedDomainsEnvVar:   "https://example.com",
 		httpconnector.RateLimitMinutesEnvVar: "0",
 		httpconnector.AllowRedirectsEnvVar:   "yes",
-		stripe:                               "sk_typed",
+		payments:                             "sk_typed",
 		"TEMPORAL_ADDRESS":                   "127.0.0.1:1",
 		"TEMPORAL_NAMESPACE":                 "connectors",
 	}
@@ -185,12 +185,12 @@ func TestTest_SendsARequestWithPageValuesAndNeverReturnsSecrets(t *testing.T) {
 			httpconnector.AllowedDomainsEnvVar:             "127.0.0.1",
 			nexushost.TaskQueueEnvVar:                      "nexus-connector-outbound-http",
 			httpconnector.SecretEnvPrefix + "KEPT_DOMAINS": "127.0.0.1",
-			stripe:             "typed_s3cret",
-			stripeDomains:      "127.0.0.1",
+			payments:           "typed_s3cret",
+			paymentsDomains:    "127.0.0.1",
 			"TEMPORAL_ADDRESS": "127.0.0.1:1",
 		},
 		KeepSecrets: map[string]bool{httpconnector.SecretEnvPrefix + "KEPT": true},
-		Fields:      map[string]string{"url": srv.URL + "/check", "secret": "STRIPE"},
+		Fields:      map[string]string{"url": srv.URL + "/check", "secret": "PAYMENTS"},
 	}
 	raw, resp := ct.PostTest(t, h, req)
 	require.Equal(t, "Bearer typed_s3cret", gotAuth, "the request used the page's secret")
@@ -199,10 +199,10 @@ func TestTest_SendsARequestWithPageValuesAndNeverReturnsSecrets(t *testing.T) {
 	connector := ct.CheckTitled(t, resp, "Outbound Connector")
 	require.Empty(t, connector.Problems)
 	require.Contains(t, connector.Passed, "Secret "+httpconnector.SecretEnvPrefix+"KEPT may be sent to: 127.0.0.1")
-	require.Contains(t, connector.Passed, "Secret "+stripe+" may be sent to: 127.0.0.1")
+	require.Contains(t, connector.Passed, "Secret "+payments+" may be sent to: 127.0.0.1")
 	require.NotContains(t, strings.Join(connector.Passed, "\n"), "GONE")
 	last := connector.Passed[len(connector.Passed)-1]
-	require.Contains(t, last, "GET "+srv.URL+"/check with "+stripe+": 200 OK in ")
+	require.Contains(t, last, "GET "+srv.URL+"/check with "+payments+": 200 OK in ")
 	require.Contains(t, last, "Content-Type text/plain")
 
 	// The kept secret, sent the same way.
@@ -221,15 +221,15 @@ func TestTest_ConnectorProblems(t *testing.T) {
 		Values: map[string]string{
 			httpconnector.AllowedDomainsEnvVar: "example.com",
 			nexushost.TaskQueueEnvVar:          "nexus-connector-outbound-http",
-			stripe:                             "sk",
-			stripeDomains:                      "api.stripe.com, api.example.com",
+			payments:                           "sk",
+			paymentsDomains:                    "api.payments.example, api.example.com",
 			"TEMPORAL_ADDRESS":                 "127.0.0.1:1",
 		},
 		Fields: map[string]string{"url": "https://not-allowed.test/"},
 	})
 	require.False(t, resp.OK)
 	require.Equal(t, []string{
-		stripeDomains + ` lists "api.stripe.com", which isn't within ` + httpconnector.AllowedDomainsEnvVar + ", so the Outbound Connector won't call it",
+		paymentsDomains + ` lists "api.payments.example", which isn't within ` + httpconnector.AllowedDomainsEnvVar + ", so the Outbound Connector won't call it",
 		`GET https://not-allowed.test/: domain "not-allowed.test" is not on the Outbound Connector's list of allowed domains (` +
 			httpconnector.AllowedDomainsEnvVar + ")",
 	}, ct.CheckTitled(t, resp, "Outbound Connector").Problems)

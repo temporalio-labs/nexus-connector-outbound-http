@@ -10,7 +10,7 @@ broker, a payment provider, a chat platform, or an HTTP API, without writing tha
 itself. Each connector runs as a Temporal worker and offers its operations through a
 [Nexus](https://docs.temporal.io/nexus) endpoint. Because callers reach the connector through Nexus,
 it is written once and called from any language Temporal supports, with
-[typed clients](clients/) generated from the connector's contract.
+[typed clients](clients/README.md) generated from the connector's contract.
 
 Running a connector behind a Nexus endpoint also keeps credentials in one place: the connector
 holds the keys, and you decide which namespaces may call which endpoint.
@@ -65,8 +65,8 @@ trade-off is a Nexus call in front of each request.
 It also works for:
 
 - **APIs that report errors inside a `200` response.** The connector decides from the status code,
-  so such an API needs a small wrapper that checks the body; see
-  [Change the error handling](docs/wrapping.md#change-the-error-handling).
+  so such an API needs a small typed connector that checks the body; see
+  [Change the error handling](docs/typed-connector.md#change-the-error-handling).
 - **Data that must stay private.** Your requests and responses can be encrypted whenever they
   aren't on your own workers or the connector, including in Temporal. See
   [Encryption](docs/encryption.md).
@@ -81,22 +81,28 @@ call: it works for any API, but every caller has to know that API's HTTP details
 nicest experience. From Go there is also a drop-in `*http.Client`, so a vendor SDK can use the
 connector unchanged.
 
-**Wrap it for one API.** The connector is also a Go library (`httpconnector`). A thin layer for one
-API keeps all of its handling (retries, rate limiting, timeouts, secrets, the allowlist) and gives
-callers a typed operation instead, such as `getWeatherByZip(zip) → weather`. Callers never see a URL
-or a key, and the layer exposes only the calls you chose. See [Wrap it for one API](docs/wrapping.md),
-which also covers changing the default error handling.
+**Build a typed connector on it.** The connector is also a Go library (`httpconnector`). A typed
+connector for one API built on it keeps all of its handling (retries, rate limiting, timeouts,
+secrets, the allowlist) and gives callers a typed operation instead, such as
+`getLatestRelease(owner, repo) → release` for GitHub's API. Callers never see a URL or a key, and it
+exposes only the calls you chose. See [Typed connector](docs/typed-connector.md), which also covers
+changing the default error handling.
 
 ```
  your namespace                         namespace: connectors
 ┌──────────────────────┐    Nexus     ┌──────────────────────────────────────┐
-│ your workflow        │────────────▶ │ WeatherService.getWeatherByZip       │
-│  getWeatherByZip(zip)│              │   activity: builds the request,      │
-│  → weather           │ ◀─────────── │   httpconnector.Request ──▶ HTTP API │
+│ your workflow        │────────────▶ │ GitHubService.getLatestRelease       │
+│  getLatestRelease    │              │   activity: builds the request,      │
+│  → release           │ ◀─────────── │   httpconnector.Request ──▶ GitHub   │
 └──────────────────────┘              └──────────────────────────────────────┘
 ```
 
 ## Documentation
+
+**How it works**
+
+- [How it works](docs/how-it-works.md): architecture, the path of a request through the code, and
+  changing the contract.
 
 **Setup**
 
@@ -116,9 +122,10 @@ queue, and the list of hosts it may call.
 - [As a Nexus operation](docs/calling-nexus.md), from a workflow in any language.
 - [Through the Go plugin](docs/calling-with-plugin.md), from Go workflows and activities, including
   the drop-in `http.Client`.
-- [Typed clients](clients/): generated callers for Go, Python, TypeScript, Java and C#.
-- [Wrap it for one API](docs/wrapping.md): a typed, API-specific operation over this connector,
-  including changing the default error handling.
+- [Typed clients](clients/README.md): generated callers for Go, Python, TypeScript, Java and C#.
+- [Typed connector](docs/typed-connector.md): build a connector for one API on top of this
+  one, so callers make typed calls such as `getLatestRelease(owner, repo)` instead of building HTTP requests,
+  and change the default error handling if that API needs it.
 
 **Usage and encryption**
 
@@ -134,8 +141,6 @@ queue, and the list of hosts it may call.
 
 **For maintainers**
 
-- [How it works](docs/how-it-works.md): architecture, the path of a request through the code, and
-  changing the contract.
 - [Releasing](RELEASING.md): how to release a new version.
 
 AI agents: see [AGENTS.md](AGENTS.md) for how to set up, run, call, and change this connector.

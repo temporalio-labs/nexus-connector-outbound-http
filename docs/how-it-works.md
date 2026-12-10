@@ -32,10 +32,10 @@ There is no workflow on the Outbound Connector's side. The Nexus operation valid
 | `httpconnector/httpclient/` | The drop-in `*http.Client`: `ForWorkflow`, `ForActivity`, `New`. Each request becomes a `RequestInput` and the connector's operation; see [Calling it with the plugin](calling-with-plugin.md). |
 | `cmd/outbound/` | The Outbound Connector's process: `nexushost.Main(httpconnector.Connector{})`, which checks settings, connects to Temporal, waits for the payload codec, and runs a worker on `NEXUS_TASK_QUEUE`. |
 | `configui/` | The setup page (`make configui`); not part of the Outbound Connector. `configui/gendocs` writes `docs/setup.md`'s tables (`make docs`). |
-| `clients/` | The contract, `http.nexusrpc.yaml`, and the [typed clients](../clients/) generated from it with [nexgen](https://github.com/temporalio/nexgen); the connector uses the Go one, `clients/go/httpapi`. Do not edit the generated code. |
+| `clients/` | The contract, `http.nexusrpc.yaml`, and the [typed clients](../clients/README.md) generated from it with [nexgen](https://github.com/temporalio/nexgen); the connector uses the Go one, `clients/go/httpapi`. Do not edit the generated code. |
 | `version/` | `Version`, the release version; the release workflows tag a release `v<Version>` (see [Releasing](../RELEASING.md)). |
 | `testcaller/` | Test only: `CallerWorkflow` (Nexus directly), `DemoWorkflow` (the three ways), their worker (`worker/`, with the calling plugin), a starter (`starter/`), and the end-to-end tests. |
-| `examples/weather/` | A wrapper for one API: the `WeatherService` Nexus service over `httpconnector`, its worker and end-to-end test. See [Wrap it for one API](wrapping.md). |
+| `examples/github/` | A typed connector for one API: the `GitHubService` Nexus service over `httpconnector`, calling GitHub's REST API, its worker and end-to-end test. See [Typed connector](typed-connector.md). |
 | `nexus-connector-shared/` | Code every Go connector shares: settings, the Temporal client, [encryption](encryption.md), startup, logging, the setup page and more. See its [README](../nexus-connector-shared/README.md). |
 
 At the top level, `endpoint-description.md` is the endpoint description shown in the Temporal UI.

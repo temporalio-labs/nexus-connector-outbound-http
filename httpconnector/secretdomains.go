@@ -13,9 +13,9 @@ import (
 )
 
 // SecretDomainsSuffix ends the name of the variable that lists the hosts a secret may be sent to:
-// HTTP_CONNECTOR_SECRET_STRIPE_KEY may be sent only to the hosts in
-// HTTP_CONNECTOR_SECRET_STRIPE_KEY_DOMAINS, a list like AllowedDomainsEnvVar's, such as
-// "api.stripe.com" or "google.com, googleapis.com", or DisableAllowlist for any allowed host.
+// HTTP_CONNECTOR_SECRET_GITHUB may be sent only to the hosts in
+// HTTP_CONNECTOR_SECRET_GITHUB_DOMAINS, a list like AllowedDomainsEnvVar's, such as
+// "api.github.com" or "example.com, example.net", or DisableAllowlist for any allowed host.
 // Every secret variable must have one, or the Outbound Connector doesn't start. A variable with this suffix is
 // a list, never a secret.
 const SecretDomainsSuffix = "_DOMAINS"

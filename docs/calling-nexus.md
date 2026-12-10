@@ -13,7 +13,7 @@ query parameter value, never the key.
 
 ## Go
 
-Use the generated types in [`clients/go/httpapi`](../clients/go/httpapi). [`testcaller/workflow.go`](../testcaller/workflow.go)'s
+Use the generated types in [`clients/go/httpapi`](../clients/go/httpapi/httpapi.go). [`testcaller/workflow.go`](../testcaller/workflow.go)'s
 `CallerWorkflow` is a complete working example.
 
 ```go
@@ -44,7 +44,7 @@ Always give the operation a timeout; see [Errors — timeouts](errors.md#timeout
 
 ## Other languages
 
-Use the generated callers for Python, TypeScript, Java and C# in [Typed clients](../clients/). In C#,
+Use the generated callers for Python, TypeScript, Java and C# in [Typed clients](../clients/README.md). In C#,
 for example:
 
 ```csharp

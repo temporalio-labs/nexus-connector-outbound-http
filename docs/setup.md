@@ -7,7 +7,7 @@ Temporal Cloud.
 
 - **Go 1.26** or later (`go version`).
 - **Temporal CLI 1.9.1** or later (`temporal --version`). It includes Temporal Server 1.32.
-- Network access from the Outbound Connector to the HTTP URLs callers will request. The test workflow calls `https://httpbin.org`.
+- Network access from the Outbound Connector to the HTTP URLs callers will request. The test workflow calls `https://api.github.com`.
 
 Run every command below from the repository root. Steps 1 and 3 keep running; give each its own terminal.
 
@@ -52,9 +52,9 @@ and test them first, use the [setup page](#setup-page).
 ```bash
 export TEMPORAL_NAMESPACE=connectors   # required
 export NEXUS_TASK_QUEUE=nexus-connector-outbound-http   # required
-export HTTP_CONNECTOR_ALLOWED_DOMAINS="httpbin.org"   # required
-export HTTP_CONNECTOR_SECRET_WEATHER=...   # optional: an API key callers can name,
-export HTTP_CONNECTOR_SECRET_WEATHER_DOMAINS=api.weatherapi.com   # with the hosts it may go to
+export HTTP_CONNECTOR_ALLOWED_DOMAINS="api.github.com"   # required
+export HTTP_CONNECTOR_SECRET_GITHUB=...   # optional: an API key callers can name,
+export HTTP_CONNECTOR_SECRET_GITHUB_DOMAINS=api.github.com   # with the hosts it may go to
 go run ./cmd/outbound
 ```
 
@@ -88,16 +88,16 @@ Every setting has a default except the three above.
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `HTTP_CONNECTOR_ALLOWED_DOMAINS` | yes | none | The hosts the Outbound Connector may call: a comma-separated list of domains, such as `temporal.io, api.stripe.com`; spaces are ignored. Each domain allows itself and its subdomains; an IPv4 address allows only itself. An entry starting with `!`, such as `!internal.temporal.io`, excludes that host and its subdomains; it must be a subdomain of a listed domain. A redirect to a host not on the list isn't followed. `DISABLE ALLOWLIST` as the whole value allows any host, including ones on the Outbound Connector's own network. Unset or empty, or an entry with a scheme, port, path or `*`, a single label such as `com` or `localhost`, or a partial IPv4 address such as `10.0`, stops the Outbound Connector at startup. See [Usage — allowed domains](usage.md#allowed-domains). |
+| `HTTP_CONNECTOR_ALLOWED_DOMAINS` | yes | none | The hosts the Outbound Connector may call: a comma-separated list of domains, such as `example.com, api.github.com`; spaces are ignored. Each domain allows itself and its subdomains; an IPv4 address allows only itself. An entry starting with `!`, such as `!internal.example.com`, excludes that host and its subdomains; it must be a subdomain of a listed domain. A redirect to a host not on the list isn't followed. `DISABLE ALLOWLIST` as the whole value allows any host, including ones on the Outbound Connector's own network. Unset or empty, or an entry with a scheme, port, path or `*`, a single label such as `com` or `localhost`, or a partial IPv4 address such as `10.0`, stops the Outbound Connector at startup. See [Usage — allowed domains](usage.md#allowed-domains). |
 
 ### Secrets
 
-Secrets, such as API keys, that requests name rather than carry, each with the hosts it may be sent to. Name a secret after the API it is for, such as `HTTP_CONNECTOR_SECRET_STRIPE`. See [Usage — API keys and secrets](usage.md#api-keys-and-secrets).
+Secrets, such as API keys, that requests name rather than carry, each with the hosts it may be sent to. Name a secret after the API it is for, such as `HTTP_CONNECTOR_SECRET_GITHUB`. See [Usage — API keys and secrets](usage.md#api-keys-and-secrets).
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `HTTP_CONNECTOR_SECRET_<NAME>` (secret) |  |  | The secret, such as an API key: only the key, such as `sk_live_...`, never a scheme such as `Bearer `. Requests name the variable, never the value, in a header or query parameter value, and the Outbound Connector puts the key in its place, so the value stays out of workflow history; an `Authorization` header that is only the name is sent as `Bearer <key>`. It is redacted from responses and errors. A value starting with `Bearer ` or `Basic `, or of the form `<scheme> <key>` such as `token ghp_...`, stops the Outbound Connector at startup, as does a name with anything but A-Z, 0-9 and _ after the prefix. |
-| `HTTP_CONNECTOR_SECRET_<NAME>_DOMAINS` | for each secret |  | Where the secret may be sent: a list like `HTTP_CONNECTOR_ALLOWED_DOMAINS`, such as `api.stripe.com`, or `DISABLE ALLOWLIST` for any host the Outbound Connector may call. A request that would send the secret anywhere else fails without being sent. A secret without its list, or a list without its secret, stops the Outbound Connector at startup. Never a secret itself. |
+| `HTTP_CONNECTOR_SECRET_<NAME>_DOMAINS` | for each secret |  | Where the secret may be sent: a list like `HTTP_CONNECTOR_ALLOWED_DOMAINS`, such as `api.github.com`, or `DISABLE ALLOWLIST` for any host the Outbound Connector may call. A request that would send the secret anywhere else fails without being sent. A secret without its list, or a list without its secret, stops the Outbound Connector at startup. Never a secret itself. |
 
 ### Requests
 

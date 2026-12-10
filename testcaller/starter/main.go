@@ -1,9 +1,10 @@
 // Command starter runs CallerWorkflow once and prints the response. For testing only.
 //
-// With no flags it GETs https://httpbin.org/get, which echoes the request back. Flags choose a
-// different request:
+// With no flags it GETs https://api.github.com/repos/temporalio/temporal/releases/latest, the
+// latest Temporal release (allow api.github.com). Flags choose a different request, such as a POST
+// to an API you have allowed (api.example.com stands in for it):
 //
-//	go run ./testcaller/starter -url https://httpbin.org/post -method POST -body '{"hello":"world"}'
+//	go run ./testcaller/starter -url https://api.example.com/items -method POST -body '{"name":"widget"}'
 //
 // With -demo it runs DemoWorkflow instead, which GETs -url three times: with the calling plugin,
 // with the drop-in http.Client, and with Nexus directly.
@@ -26,7 +27,7 @@ import (
 )
 
 func main() {
-	url := flag.String("url", "https://httpbin.org/get", "URL to request")
+	url := flag.String("url", "https://api.github.com/repos/temporalio/temporal/releases/latest", "URL to request")
 	method := flag.String("method", "GET", "HTTP method")
 	body := flag.String("body", "", "Request body")
 	demo := flag.Bool("demo", false, "Run DemoWorkflow: GET -url three ways (the calling plugin, the drop-in http.Client, Nexus directly)")
