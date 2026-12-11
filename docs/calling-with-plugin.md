@@ -39,38 +39,35 @@ The input and output are described in [Usage](usage.md#options), and errors in [
 
 ## The drop-in `http.Client`
 
-`httpclient` returns an ordinary `*http.Client` that sends every request through the Outbound
-Connector, so code written for `net/http`, such as a vendor SDK, uses it unchanged:
+`httpcaller.NewWorkflowClient` and `httpcaller.NewActivityClient` each return a standard `*http.Client` whose requests go through the Outbound Connector, for code written for `net/http`, such as a vendor SDK.
+
+| Your code runs in | Get the client with |
+|---|---|
+| Workflow code | `httpcaller.NewWorkflowClient(ctx)` |
+| An activity | `httpcaller.NewActivityClient(ctx)` |
+
+`NewWorkflowClient` records each request in the workflow's history as a Nexus operation, so replay gets the recorded response instead of sending the request again. `NewActivityClient` uses the activity's Temporal client as a standalone Nexus operation, giving each request an ID from the workflow run, the activity and the request itself, so a retried activity rejoins an operation that got through instead of sending it again.
+
+In a workflow:
 
 ```go
-import "github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpclient"
-
-hc := httpclient.ForWorkflow(ctx)                     // in workflow code
-hc := httpclient.ForActivity(ctx)                     // in an activity
-hc := httpclient.New(temporalClient, "http-endpoint") // in any Go program
-
+hc := httpcaller.NewWorkflowClient(ctx)
 resp, err := hc.Get("https://api.example.com/items")
 if err != nil {
-    return httpclient.ActivityError(err) // in an activity: keeps a non-retryable error non-retryable
+    return err // no usable response: a host not allowed, a network error, a request refused
+}
+defer resp.Body.Close()
+if resp.StatusCode == http.StatusNotFound {
+    // a final non-2xx is a normal response, as with any http.Client
 }
 ```
 
-A final HTTP failure, such as a `404`, comes back as a normal `*http.Response`, as `http.Client`
-returns non-2xx statuses. A failure with no usable response, such as a host not allowed or a
-network error, is an error.
-
-In an activity, return `httpclient.ActivityError(err)`, not `err`: `net/http` wraps every error,
-so otherwise Temporal would retry even a request the connector refused.
-
-### API keys
-
-Set the API key to the **name** of an `HTTP_CONNECTOR_SECRET_*` variable, and the connector puts
-the key in its place ([API keys and secrets](usage.md#api-keys-and-secrets)):
+In an activity, handing it to a vendor SDK:
 
 ```go
 func LatestRelease(ctx context.Context, owner, repo string) (string, error) {
     gh, err := github.NewClient( // github.com/google/go-github
-        github.WithHTTPClient(httpclient.ForActivity(ctx)),
+        github.WithHTTPClient(httpcaller.NewActivityClient(ctx)),
         github.WithAuthToken("HTTP_CONNECTOR_SECRET_GITHUB"), // the variable's name, not the token
     )
     if err != nil {
@@ -78,7 +75,7 @@ func LatestRelease(ctx context.Context, owner, repo string) (string, error) {
     }
     release, _, err := gh.Repositories.GetLatestRelease(ctx, owner, repo)
     if err != nil {
-        return "", httpclient.ActivityError(err)
+        return "", httpcaller.ActivityError(err) // keeps a non-retryable error non-retryable
     }
     return release.GetTagName(), nil
 }
@@ -88,22 +85,20 @@ An `Authorization` header that doesn't name a secret fails before anything is se
 credential would be stored in workflow history. For basic auth, use
 `SetBasicAuth(user, "HTTP_CONNECTOR_SECRET_X")`.
 
-### Things to know, by form
+### Things to know
 
-- **Workflow:** don't set `http.Client.Timeout` or a deadline on the request's context; they are
-  ignored. For a timeout, use `httpcaller.Request` with options. Vendor SDKs that sleep or start
-  goroutines aren't safe in workflow code: run them in an activity with `ForActivity`. In a
-  `workflow.Go` coroutine, make the client with that coroutine's own `ctx`; one client shared
-  between coroutines panics.
-- **Activity:** the activity waits for the result, so its start-to-close timeout must cover the
-  call and the connector's retries, and be more than one connector attempt plus 10 seconds (70
-  seconds by default). Pass the activity's context to the request
-  (`http.NewRequestWithContext(ctx, ...)`). A retried activity doesn't send a request again if an
-  earlier attempt's request got through.
-- **Activity and any program:** a request whose context has no deadline, such as `hc.Get(url)`, can
-  retry for up to 25 hours; use `http.NewRequestWithContext` with a deadline. These forms need
-  standalone Nexus operations enabled on the server: on a dev server,
-  `--dynamic-config-value nexusoperation.enableStandalone=true`.
+- **Workflow client**: no `http.Client.Timeout` or context deadline; use one client per coroutine
+  (sharing panics); a request too large once encoded (2 MiB) fails before anything starts. Vendor
+  SDKs that sleep or start goroutines belong in an activity. If `workflowcheck` flags a call to the
+  client, mark it `//workflowcheck:ignore`: the calls are replay-safe.
+- **Activity client**: return `httpcaller.ActivityError(err)`, not `err`: `net/http` wraps every
+  error, so Temporal would otherwise retry even a refused request. The activity's start-to-close
+  timeout must be at least one connector attempt plus 10 seconds (70 seconds by default). Needs
+  standalone Nexus operations enabled on the server (`nexusoperation.enableStandalone=true`). The
+  client doesn't heartbeat.
+- Both block until the connector finishes, retries included. A final HTTP failure, such as a `404`,
+  comes back as a normal `*http.Response`, as `http.Client` returns non-2xx statuses. A failure with
+  no usable response is an error.
 
 The connector follows redirects itself (`HTTP_CONNECTOR_ALLOW_REDIRECTS`), so a 3xx comes back as
 it is unless you set your own `CheckRedirect`.
@@ -111,14 +106,12 @@ it is unless you set your own `CheckRedirect`.
 ## Encryption
 
 Encryption works end to end when your workers and the Outbound Connector use the same codec and
-keys ([Encryption](encryption.md)). `httpcaller.Request`, `ForWorkflow` and `ForActivity` use your
-worker's own data converter; `New(client, endpoint)` uses the client you pass, so that client needs
-the codec.
+keys ([Encryption](encryption.md)). `httpcaller.Request`, `NewWorkflowClient` and `NewActivityClient` use your worker's own data
+converter.
 
 ## A working example
 
 [`testcaller/workflow.go`](../testcaller/workflow.go)'s `DemoWorkflow` makes one request with
-`httpcaller.Request`, one with the drop-in client and one through Nexus directly. Run it with
-`go run ./testcaller/starter -demo` (see [Testing](testing.md)).
-[`testcaller/e2e_test.go`](../testcaller/e2e_test.go) also calls `ForActivity` from an activity and
-`New` from plain Go.
+`httpcaller.Request`, one with `httpcaller.NewWorkflowClient`, and one through Nexus directly. Run it
+with `go run ./testcaller/starter -demo` (see [Testing](testing.md)).
+[`testcaller/e2e_test.go`](../testcaller/e2e_test.go) calls `httpcaller.NewActivityClient` from activities.

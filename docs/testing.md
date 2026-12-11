@@ -5,9 +5,9 @@ Running the test workflow end to end, and running the test suites.
 **This is a good place to get sample code.** [`testcaller/workflow.go`](../testcaller/workflow.go)
 calls the Outbound Connector every way a Go workflow can: `CallerWorkflow` through Nexus directly,
 and `DemoWorkflow` with the calling plugin (`httpcaller.Request`), the drop-in `http.Client`
-(`httpclient.ForWorkflow`) and Nexus directly. [`testcaller/worker`](../testcaller/worker/main.go) shows a
+(`httpcaller.NewWorkflowClient` in workflow code; `httpcaller.NewActivityClient` in activities) and Nexus directly. [`testcaller/worker`](../testcaller/worker/main.go) shows a
 worker with the calling plugin, and [`testcaller/e2e_test.go`](../testcaller/e2e_test.go) also calls
-the drop-in client from an activity and from plain Go.
+the drop-in client from activities.
 
 ## Test workflow
 

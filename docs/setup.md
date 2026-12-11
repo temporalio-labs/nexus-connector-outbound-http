@@ -23,9 +23,8 @@ temporal server start-dev \
 
 This creates two namespaces: `connectors` for the Outbound Connector and `http-testcaller` for the
 test workflow. The Outbound Connector needs `activity.enableCallbacks`; without it every call fails
-with `handler error (BAD_REQUEST)`. `nexusoperation.enableStandalone` is needed only for the
-drop-in `http.Client` used from an activity or a plain Go program (see
-[Calling it with the plugin](calling-with-plugin.md)).
+with `handler error (BAD_REQUEST)`. `nexusoperation.enableStandalone` is needed for the drop-in `http.Client`
+(`httpcaller.NewActivityClient`; see [Calling it with the plugin](calling-with-plugin.md)).
 
 The Web UI is at <http://localhost:8233>. The dev server keeps endpoints in memory, so repeat step 2
 each time you restart it.

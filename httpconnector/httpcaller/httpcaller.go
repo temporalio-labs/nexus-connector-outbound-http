@@ -10,12 +10,55 @@
 //	resp, err := httpcaller.Request(ctx, httpapi.RequestInput{URL: "https://api.example.com/items"},
 //		workflow.NexusOperationOptions{ScheduleToCloseTimeout: time.Hour})
 //
-// The drop-in http.Client (package httpclient) reads the same endpoint, in workflows and
-// activities. The plugin doesn't touch the worker's data converter or codec: to encrypt, give the
+// For code written for an *http.Client, such as a vendor SDK, NewWorkflowClient (in workflow code)
+// and NewActivityClient (in an activity) return a standard *http.Client whose requests go the same
+// way. The plugin doesn't touch the worker's data converter or codec: to encrypt, give the
 // caller's client the same codec as the Outbound Connector (docs/encryption.md).
 //
 // Add it to worker.Options.Plugins, not client.Options.Plugins: on the client it would apply to
 // every worker made from that client.
+//
+// # The drop-in http.Client
+//
+// What both clients do with a request:
+//
+//   - A request body that isn't text (UTF-8) fails before anything starts: the contract's body is a
+//     string.
+//   - An Authorization header must name a secret: it holds the name of an HTTP_CONNECTOR_SECRET_*
+//     variable on the Outbound Connector, which puts the key in its place, as in
+//     "Bearer HTTP_CONNECTOR_SECRET_GITHUB" or just the name (sent as Bearer). Any other credential
+//     would be stored in workflow history, visible to anyone who can read it, so the request fails
+//     before anything starts. A basic auth header, as SetBasicAuth makes, is decoded and passed on
+//     as "Basic user:NAME", which the Outbound Connector encodes again. A key in a query parameter
+//     or another header, such as X-Api-Key, isn't checked: name the secret there too. A query
+//     parameter that names a secret is passed as one of the connector's query parameters, where
+//     the Outbound Connector fills it in (percent-encoded or not); it may appear only once.
+//   - A URL with a user name or password in it fails before anything starts: use SetBasicAuth with
+//     a secret's name as the password.
+//   - The response comes back once the Outbound Connector has finished, retries included. A final
+//     HTTP failure, such as a 404 or a 503 retried until the operation's timeout, is a normal
+//     *http.Response, as http.Client returns one; a failure with no usable response (a host not
+//     allowed, a network error, a request rejected at start) is an error, and errors.As finds the
+//     Outbound Connector's ApplicationError in it.
+//     net/http wraps every error from a transport in a *url.Error, and Temporal looks only at the
+//     outer error to decide whether an activity is retried, so an activity that returns err as it
+//     is retries even a request the client refused as non-retryable: return ActivityError(err).
+//   - The Outbound Connector follows redirects (HTTP_CONNECTOR_ALLOW_REDIRECTS), so the client
+//     never does: a 3xx is returned as it is. HTTP_CONNECTOR_ALLOW_REDIRECTS governs only the
+//     Outbound Connector's own following. A caller that sets its own CheckRedirect makes http.Client
+//     follow them instead, one operation per hop: the allowlist and each secret's _DOMAINS list are
+//     still checked on every hop, Referer isn't sent, and net/http drops Authorization and Cookie
+//     when a hop leaves the original host; other headers, including ones naming a secret, follow.
+//   - Bodies are text, at most 2 MiB, and not streamed. The method must be one the contract lists
+//     (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, upper case), and a req.Host other than the URL's
+//     host is refused: the Outbound Connector sends the URL's. Repeated headers are joined with ", "
+//     (Cookie with "; ").
+//   - The response differs from net/http's in a few ways: Content-Length and ContentLength are the
+//     body returned, which secrets may have been redacted from (a HEAD keeps the server's
+//     Content-Length, or ContentLength -1 without one); trailers are dropped; and a non-2xx whose
+//     body couldn't be returned (over 2 MiB, too large once encoded, or not text) comes back with an
+//     empty body and nothing else to show it, the Outbound Connector logging a warning. A 2xx that
+//     couldn't be returned is an error instead.
 package httpcaller
 
 import (

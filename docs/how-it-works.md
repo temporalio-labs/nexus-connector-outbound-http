@@ -28,8 +28,7 @@ There is no workflow on the Outbound Connector's side. The Nexus operation valid
 | Package | Contents |
 |---|---|
 | `httpconnector/` | All connector logic: settings (`settings.go`), the Nexus operation and `Request` activity (`http.go`), building requests and filling in secrets (`request.go`), redaction, errors, the rate limiter, the allow list, secret domains, redirects and timeouts, each in its own file. |
-| `httpconnector/httpcaller/` | The calling plugin for callers' workers (`Plugin(endpoint)`, on `nexus-connector-shared/callplugin`), `Endpoint`, and `Request`, the typed call from workflow code. See [Calling it with the plugin](calling-with-plugin.md). |
-| `httpconnector/httpclient/` | The drop-in `*http.Client`: `ForWorkflow`, `ForActivity`, `New`. Each request becomes a `RequestInput` and the connector's operation; see [Calling it with the plugin](calling-with-plugin.md). |
+| `httpconnector/httpcaller/` | The calling plugin for callers' workers (`Plugin(endpoint)`, on `nexus-connector-shared/callplugin`), `Endpoint`, `Request`, `NewWorkflowClient` and `NewActivityClient` (the drop-in `*http.Client`). See [Calling it with the plugin](calling-with-plugin.md). |
 | `cmd/outbound/` | The Outbound Connector's process: `nexushost.Main(httpconnector.Connector{})`, which checks settings, connects to Temporal, waits for the payload codec, and runs a worker on `NEXUS_TASK_QUEUE`. |
 | `configui/` | The setup page (`make configui`); not part of the Outbound Connector. `configui/gendocs` writes `docs/setup.md`'s tables (`make docs`). |
 | `clients/` | The contract, `http.nexusrpc.yaml`, and the [typed clients](../clients/README.md) generated from it with [nexgen](https://github.com/temporalio/nexgen); the connector uses the Go one, `clients/go/httpapi`. Do not edit the generated code. |
