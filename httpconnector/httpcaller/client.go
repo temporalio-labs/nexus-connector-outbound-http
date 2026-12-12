@@ -1,91 +1,7 @@
-// Package httpclient is a drop-in http.Client that sends every request through the HTTP
-// connector's Nexus operation, which makes it from the Outbound Connector and retries it there.
-// Code written for an *http.Client, such as a vendor SDK, uses it unchanged:
-//
-//	hc := httpclient.ForWorkflow(ctx)                     // in workflow code: ctx is the workflow.Context
-//	hc := httpclient.ForActivity(ctx)                     // in an activity: ctx is its context.Context
-//	hc := httpclient.New(temporalClient, "http-endpoint") // in any Go program
-//
-//	resp, err := hc.Get("https://api.example.com/items")
-//	if err != nil {
-//		return httpclient.ActivityError(err) // in an activity: keeps a refusal non-retryable
-//	}
-//
-// ForWorkflow and ForActivity read the endpoint from the worker's calling plugin
-// (httpcaller.Plugin). They use the worker's own data converter, and New the given client's, so
-// payloads are encrypted with whatever codec those already have; give the Outbound Connector the
-// same one (docs/encryption.md).
-//
-// What every form does with a request:
-//
-//   - A request body that isn't text (UTF-8) fails before anything starts: the contract's body is a
-//     string.
-//   - An Authorization header must name a secret: it holds the name of an HTTP_CONNECTOR_SECRET_*
-//     variable on the Outbound Connector, which puts the key in its place, as in
-//     "Bearer HTTP_CONNECTOR_SECRET_GITHUB" or just the name (sent as Bearer). Any other credential
-//     would be stored in workflow history, visible to anyone who can read it, so the request fails
-//     before anything starts. A basic auth header, as SetBasicAuth makes, is decoded and passed on
-//     as "Basic user:NAME", which the Outbound Connector encodes again. A key in a query parameter
-//     or another header, such as X-Api-Key, isn't checked: name the secret there too. A query
-//     parameter that names a secret is passed as one of the connector's query parameters, where
-//     the Outbound Connector fills it in (percent-encoded or not); it may appear only once.
-//   - A URL with a user name or password in it fails before anything starts: use SetBasicAuth with
-//     a secret's name as the password.
-//   - The response comes back once the Outbound Connector has finished, retries included. A final
-//     HTTP failure, such as a 404 or a 503 retried until the operation's timeout, is a normal
-//     *http.Response, as http.Client returns one; a failure with no usable response (a host not
-//     allowed, a network error, a request rejected at start) is an error, and errors.As finds the
-//     Outbound Connector's ApplicationError in it.
-//     net/http wraps every error from a transport in a *url.Error, and Temporal looks only at the
-//     outer error to decide whether an activity is retried, so an activity that returns err as it
-//     is retries even a request the client refused as non-retryable: return ActivityError(err).
-//   - The Outbound Connector follows redirects (HTTP_CONNECTOR_ALLOW_REDIRECTS), so the client
-//     never does: a 3xx is returned as it is. HTTP_CONNECTOR_ALLOW_REDIRECTS governs only the
-//     Outbound Connector's own following. A caller that sets its own CheckRedirect makes http.Client
-//     follow them instead, one operation per hop: the allowlist and each secret's _DOMAINS list are
-//     still checked on every hop, Referer isn't sent, and net/http drops Authorization and Cookie
-//     when a hop leaves the original host; other headers, including ones naming a secret, follow.
-//   - Bodies are text, at most 2 MiB, and not streamed. The method must be one the contract lists
-//     (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, upper case), and a req.Host other than the URL's
-//     host is refused: the Outbound Connector sends the URL's. Repeated headers are joined with ", "
-//     (Cookie with "; ").
-//   - The response differs from net/http's in a few ways: Content-Length and ContentLength are the
-//     body returned, which secrets may have been redacted from (a HEAD keeps the server's
-//     Content-Length, or ContentLength -1 without one); trailers are dropped; and a non-2xx whose
-//     body couldn't be returned (over 2 MiB, too large once encoded, or not text) comes back with an
-//     empty body and nothing else to show it, the Outbound Connector logging a warning. A 2xx that
-//     couldn't be returned is an error instead.
-//
-// Caveats, by form:
-//
-//   - Workflow: don't set http.Client.Timeout or a deadline on the request's context: Go then uses
-//     real timers, which aren't replay-safe, and the operation ignores them anyway. The operation has
-//     no timeout of its own, so the Outbound Connector's maximum applies
-//     (HTTP_CONNECTOR_MAX_DURATION_MINUTES, 25 hours by default); for a shorter one call
-//     httpcaller.Request with options. Vendor SDKs that sleep or start goroutines (many retry with
-//     time.Sleep) aren't safe in workflow code: run them in an activity with ForActivity. A client
-//     works only in the coroutine whose workflow.Context made it: in a workflow.Go coroutine, call
-//     ForWorkflow with that coroutine's ctx. Sharing one panics, saying so. The request, once
-//     encoded, must fit Temporal's payload limit (2 MiB): a larger one fails before anything starts,
-//     rather than failing the workflow task over and over.
-//   - Activity: the activity waits for the result, so its start-to-close timeout must cover the
-//     call, including the Outbound Connector's retries, and be at least one Outbound Connector
-//     attempt plus 10 seconds (70 seconds by default). Its requests may be made in any order, from
-//     any goroutines: each is matched to its own operation by its content (see activityIDs). Two
-//     identical requests in one attempt are told apart by count, so goroutines making the same
-//     request may, on a retry, get each other's responses (to the same request). An activity ID the workflow reuses
-//     (once the earlier activity closed) starts new operations.
-//   - Activity and any program: they start standalone Nexus operations, which the Temporal server
-//     must have enabled (nexusoperation.enableStandalone on a dev server). Without a deadline on the
-//     request's context, such as hc.Get makes, New's operation may run until the Outbound
-//     Connector's maximum (25 hours by default) with nothing to cancel it; ForActivity's lasts until
-//     the activity's schedule-to-close timeout, or the same maximum without one. Use
-//     http.NewRequestWithContext with a deadline, or set Client.Timeout.
-package httpclient
+package httpcaller
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -104,7 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
-	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
+	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/internal/secretname"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/callplugin"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
@@ -115,21 +31,78 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// ForWorkflow is the drop-in client for workflow code. Each request is a Nexus operation started
-// with the workflow's own Nexus client, so it is recorded in the workflow's history and replay is
-// safe. The endpoint is the one the worker's calling plugin holds (httpcaller.Plugin); without the
-// plugin, every request fails.
-func ForWorkflow(ctx workflow.Context) *http.Client {
+// NewWorkflowClient returns a standard *http.Client for workflow code, whose requests go through
+// the Outbound Connector. The worker needs Plugin, which holds the endpoint:
+//
+//	hc := httpcaller.NewWorkflowClient(ctx)
+//	resp, err := hc.Get("https://api.example.com/items")
+//
+// Each request is a Nexus operation started with the workflow's own Nexus client, as Request
+// starts one: it is recorded in the workflow's history, and replay gets the recorded response
+// without sending the request again. The package documentation says what the client does with a
+// request.
+//
+// In workflow code:
+//
+//   - Don't set http.Client.Timeout or a deadline on the request's context: Go then uses real
+//     timers, which aren't replay-safe, and the operation ignores them anyway. The operation has no
+//     timeout of its own, so the Outbound Connector's maximum applies
+//     (HTTP_CONNECTOR_MAX_DURATION_MINUTES, 25 hours by default); for a shorter one, call Request
+//     with options.
+//   - Code that sleeps or starts goroutines, as many vendor SDKs do, isn't safe in workflow code:
+//     run it in an activity with NewActivityClient.
+//   - A client works only in the coroutine whose workflow.Context made it: in a workflow.Go
+//     coroutine, call NewWorkflowClient with that coroutine's ctx. Sharing one panics, saying so.
+//   - The request, once encoded, must fit Temporal's payload limit (2 MiB): a larger one fails
+//     before anything starts, rather than failing the workflow task over and over.
+//   - If workflowcheck flags a call to the client (it does in test files), mark it
+//     //workflowcheck:ignore: the calls are replay-safe.
+func NewWorkflowClient(ctx workflow.Context) *http.Client {
 	return newClient(&workflowTransport{ctx: ctx})
 }
 
-// ForActivity is the drop-in client for an activity, given the activity's context. Each request is
-// a standalone Nexus operation, started with the activity's own Temporal client. Its ID comes from
-// the workflow run, the activity and the request itself (see activityIDs), so a retried activity
-// rejoins the operation its earlier attempt started, or gets the result of one that succeeded,
-// instead of sending the request again; a request whose operation failed is sent again. The endpoint is the one
-// the worker's calling plugin holds (httpcaller.Plugin).
-func ForActivity(ctx context.Context) *http.Client {
+// NewActivityClient returns a standard *http.Client for an activity, whose requests go through
+// the Outbound Connector, for code written for an *http.Client, such as a vendor SDK. Call it with
+// the activity's context, on a worker with Plugin, which holds the endpoint:
+//
+//	hc := httpcaller.NewActivityClient(ctx)
+//	resp, err := hc.Get("https://api.example.com/items")
+//	if err != nil {
+//		return httpcaller.ActivityError(err) // keeps a refusal non-retryable
+//	}
+//
+// Outside an activity, every request fails, saying so.
+//
+// Each request is a standalone Nexus operation, started with the activity's own Temporal client,
+// so payloads are encrypted with whatever codec that client has; give the Outbound Connector the
+// same one (docs/encryption.md). The Temporal server must have standalone Nexus operations enabled
+// (nexusoperation.enableStandalone on a dev server). Temporal retries a failed activity from the
+// start, so each operation's ID comes from the workflow run, the activity and the request itself
+// (see activityIDs): a retry rejoins the operation its earlier attempt started, or gets the result
+// of one that succeeded, instead of sending the request again; a request whose operation failed is
+// sent again. The package documentation says what the client does with a request.
+//
+// In the activity:
+//
+//   - The activity waits for the result, so its start-to-close timeout must cover the call,
+//     including the Outbound Connector's retries, and be at least one Outbound Connector attempt
+//     plus 10 seconds (70 seconds by default).
+//   - Its requests may be made in any order, from any goroutines: each is matched to its own
+//     operation by its content (see activityIDs). Two identical requests in one attempt are told
+//     apart by count, so goroutines making the same request may, on a retry, get each other's
+//     responses (to the same request). An activity ID the workflow reuses (once the earlier
+//     activity closed) starts new operations.
+//   - Without a deadline on the request's context, such as hc.Get makes, an operation lasts until
+//     the activity's schedule-to-close timeout, or the Outbound Connector's maximum (25 hours by
+//     default) without one. Use http.NewRequestWithContext with a deadline, or set Client.Timeout.
+func NewActivityClient(ctx context.Context) *http.Client {
+	if !activity.IsActivity(ctx) {
+		return newClient(&clientTransport{
+			err: errors.New("httpcaller.NewActivityClient: ctx isn't an activity's context; call it in an activity, " +
+				"or use NewWorkflowClient in workflow code"),
+			logger: log.NewStructuredLogger(slog.Default()),
+		})
+	}
 	endpoint, err := callplugin.ActivityEndpoint(ctx, httpapi.HTTPService.ServiceName)
 	return newClient(&clientTransport{
 		c:        activity.GetClient(ctx),
@@ -138,17 +111,6 @@ func ForActivity(ctx context.Context) *http.Client {
 		nextID:   activityIDs(ctx),
 		logger:   activity.GetLogger(ctx),
 		activity: ctx,
-	})
-}
-
-// New is the drop-in client for any Go program: each request is a standalone Nexus operation,
-// started with c on the Nexus endpoint endpoint, with a new random ID.
-func New(c client.Client, endpoint string) *http.Client {
-	return newClient(&clientTransport{
-		c:        c,
-		endpoint: endpoint,
-		nextID:   func(httpapi.RequestInput) string { return "http-" + rand.Text() },
-		logger:   log.NewStructuredLogger(slog.Default()),
 	})
 }
 
@@ -177,14 +139,14 @@ const maxInputBytes = 2<<20 - 64<<10
 const wrongCoroutine = "trying to block on coroutine which is already blocked"
 
 func (t *workflowTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// The transport waits on the workflow.Context ForWorkflow was given, so it works only in that
+	// The transport waits on the workflow.Context NewWorkflowClient was given, so it works only in that
 	// context's coroutine. From another, the SDK panics without naming the client: say what to do.
 	// Any other panic goes on as it was.
 	defer func() {
 		if r := recover(); r != nil {
 			if s, ok := r.(string); ok && strings.HasPrefix(s, wrongCoroutine) {
-				msg := "httpclient: a ForWorkflow client was used from a coroutine other than the one whose workflow.Context made it; " +
-					"call ForWorkflow with each coroutine's own ctx (one client per coroutine). The SDK says: " + s
+				msg := "httpcaller: a NewWorkflowClient client was used from a coroutine other than the one whose workflow.Context made it; " +
+					"call NewWorkflowClient with each coroutine's own ctx (one client per coroutine). The SDK says: " + s
 				panic(msg) //nolint:forbidigo // the SDK's own panic, re-raised naming the client; an error can't be returned once the SDK has panicked
 			}
 			panic(r) //nolint:forbidigo // any other panic goes on unchanged
@@ -222,7 +184,7 @@ type clientTransport struct {
 	err      error // why there is no endpoint
 	nextID   func(httpapi.RequestInput) string
 	logger   log.Logger
-	activity context.Context // the activity's context, for ForActivity; nil for New
+	activity context.Context // the activity's context
 }
 
 // cancelTimeout is how long a request whose context ended waits to cancel its operation.
@@ -287,21 +249,17 @@ func (t *clientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // operationDeadline is when the operation for a request with context ctx must end, if it must.
 //
-// For New it is ctx's deadline. For ForActivity it is not the attempt's deadline, which every
-// activity context has: an operation that ended with the attempt would be gone when the retry looks
+// It is not the attempt's deadline, which every activity context has: an operation that ended with the attempt would be gone when the retry looks
 // for it, and the retry would send the request again. It is the activity's own schedule-to-close
 // deadline, which covers every attempt, or none (the Outbound Connector's maximum then applies). A
 // deadline the caller set on the request's context, earlier than the attempt's, is kept: the caller
 // chose it for this request.
 func (t *clientTransport) operationDeadline(ctx context.Context) (time.Time, bool) {
 	deadline, ok := ctx.Deadline()
-	if t.activity == nil {
-		return deadline, ok
-	}
 	return activityOperationDeadline(deadline, ok, activity.GetInfo(t.activity))
 }
 
-// activityOperationDeadline is operationDeadline for ForActivity, given the request context's
+// activityOperationDeadline is operationDeadline given the request context's
 // deadline (if ok) and the activity's info.
 func activityOperationDeadline(deadline time.Time, ok bool, info activity.Info) (time.Time, bool) {
 	if ok && deadline.Before(info.Deadline) {
@@ -330,15 +288,11 @@ func ActivityError(err error) error {
 
 // cancelOnContextEnd reports whether a request whose context ended should cancel its operation.
 //
-// For New, always: nothing else will wait for it. For ForActivity, only when the request was given
-// up for good: when its own context ended while the activity carries on (the caller cancelled it,
+// Only when the request was given up for good: when its own context ended while the activity carries on (the caller cancelled it,
 // or a deadline it set passed), or when the activity was cancelled. When the attempt timed out or
 // the worker is stopping, the operation is left running, so the activity's retry, on this worker or
 // another, rejoins it and gets its result without sending the request again.
 func (t *clientTransport) cancelOnContextEnd() bool {
-	if t.activity == nil {
-		return true
-	}
 	stopping := false
 	select {
 	case <-activity.GetWorkerStopChannel(t.activity):
@@ -348,7 +302,7 @@ func (t *clientTransport) cancelOnContextEnd() bool {
 	return cancelOnActivityEnd(t.activity.Err(), stopping)
 }
 
-// cancelOnActivityEnd is cancelOnContextEnd for ForActivity, given the activity context's error
+// cancelOnActivityEnd is cancelOnContextEnd given the activity context's error
 // (nil while the activity carries on) and whether its worker is stopping.
 func cancelOnActivityEnd(activityErr error, stopping bool) bool {
 	switch {
@@ -377,7 +331,7 @@ func cancelOnActivityEnd(activityErr error, stopping bool) bool {
 //     still matches each request to its own operation. A retry that makes a different request
 //     starts a new operation, rather than getting another request's response.
 //
-// The counts are per attempt, shared by every client ForActivity makes in it, and cleared when the
+// The counts are per attempt, shared by every client NewActivityClient makes in it, and cleared when the
 // attempt's context ends.
 func activityIDs(ctx context.Context) func(httpapi.RequestInput) string {
 	info := activity.GetInfo(ctx)
@@ -437,7 +391,7 @@ func toInput(req *http.Request, logger log.Logger) (httpapi.RequestInput, error)
 		err := temporal.NewNonRetryableApplicationError(fmt.Sprintf(
 			"%s %s: the URL has a user name or password in it, which would be stored in workflow history and visible to anyone who can read it; "+
 				"nothing was sent. Put the password in an %s* variable on the Outbound Connector and use SetBasicAuth(user, \"%sNAME\")",
-			req.Method, req.URL.Redacted(), httpconnector.SecretEnvPrefix, httpconnector.SecretEnvPrefix), "", nil)
+			req.Method, req.URL.Redacted(), secretname.Prefix, secretname.Prefix), "", nil)
 		logger.Error("Request not sent", "method", req.Method, "url", req.URL.Redacted(), "error", err)
 		return httpapi.RequestInput{}, err
 	}
@@ -550,10 +504,10 @@ func headers(req *http.Request) (*httpapi.RequestInputHeaders, error) {
 	return &httpapi.RequestInputHeaders{AdditionalProperties: h}, nil
 }
 
-// checkSecretNames is httpconnector.CheckSecretNames as a non-retryable error: the request is
-// wrong, and nothing was started.
+// checkSecretNames is secretname.Check as a non-retryable error: the request is wrong, and nothing
+// was started.
 func checkSecretNames(v string) error {
-	if err := httpconnector.CheckSecretNames(v); err != nil {
+	if err := secretname.Check(v); err != nil {
 		return temporal.NewNonRetryableApplicationError(err.Error()+"; nothing was sent", "", nil)
 	}
 	return nil
@@ -561,7 +515,7 @@ func checkSecretNames(v string) error {
 
 // mayNameSecret reports whether v holds the secret prefix in any letter case.
 func mayNameSecret(v string) bool {
-	return strings.Contains(strings.ToUpper(v), httpconnector.SecretEnvPrefix)
+	return strings.Contains(strings.ToUpper(v), secretname.Prefix)
 }
 
 // splitQuery is the input for req's URL: every query parameter that names a secret, in any letter
@@ -580,7 +534,7 @@ func splitQuery(req *http.Request) (httpapi.RequestInput, error) {
 		if len(vs) > 1 {
 			return httpapi.RequestInput{}, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
 				"query parameter %q is repeated and names an %s* variable; the HTTP connector takes one value per query parameter, so nothing was sent",
-				k, httpconnector.SecretEnvPrefix), "", nil)
+				k, secretname.Prefix), "", nil)
 		}
 		params[k] = vs[0]
 	}
@@ -610,7 +564,7 @@ func authorization(v string) (string, error) {
 	if err := checkSecretNames(v); err != nil {
 		return "", err
 	}
-	if strings.Contains(v, httpconnector.SecretEnvPrefix) {
+	if strings.Contains(v, secretname.Prefix) {
 		return v, nil
 	}
 	if scheme, credentials, ok := strings.Cut(v, " "); ok && strings.EqualFold(scheme, "Basic") {
@@ -618,15 +572,15 @@ func authorization(v string) (string, error) {
 			if err := checkSecretNames(string(plain)); err != nil {
 				return "", err
 			}
-			if strings.Contains(string(plain), httpconnector.SecretEnvPrefix) {
+			if strings.Contains(string(plain), secretname.Prefix) {
 				return "Basic " + string(plain), nil
 			}
 		}
 	}
 	return "", temporal.NewNonRetryableApplicationError(
-		"the Authorization header doesn't name an "+httpconnector.SecretEnvPrefix+"* variable, so the credential would be stored in "+
+		"the Authorization header doesn't name an "+secretname.Prefix+"* variable, so the credential would be stored in "+
 			"workflow history and visible to anyone who can read it; nothing was sent. Set the API key to the name of an "+
-			httpconnector.SecretEnvPrefix+"* variable on the Outbound Connector, such as "+httpconnector.SecretEnvPrefix+
+			secretname.Prefix+"* variable on the Outbound Connector, such as "+secretname.Prefix+
 			"GITHUB: the Outbound Connector puts the key in its place", "", nil)
 }
 

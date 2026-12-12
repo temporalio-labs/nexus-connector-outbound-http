@@ -8,12 +8,12 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/internal/secretname"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"golang.org/x/net/http/httpguts"
 )
@@ -21,15 +21,11 @@ import (
 // SecretEnvPrefix starts the name of every variable a request can name as a secret. Callers choose
 // the URL and the variable, so without it any caller could send any of the Outbound Connector's
 // environment variables, such as its Temporal API key, to a server of its choosing.
-const SecretEnvPrefix = "HTTP_CONNECTOR_SECRET_"
+const SecretEnvPrefix = secretname.Prefix
 
 // secretName matches a secret variable's name inside a header or query parameter value. The
 // Outbound Connector replaces each match with the variable's value (see fillSecrets).
-var secretName = regexp.MustCompile(SecretEnvPrefix + `[A-Z0-9_]+`)
-
-// secretNameAnyCase matches what a caller may have meant as a secret name: the prefix and the name
-// after it, in any letter case. CheckSecretNames refuses each match that isn't a secretName.
-var secretNameAnyCase = regexp.MustCompile(`(?i)` + SecretEnvPrefix + `[A-Z0-9_]*`)
+var secretName = secretname.Pattern
 
 // CheckSecretNames reports an error if v holds the prefix, in any letter case, in a name the
 // Outbound Connector can't fill in, such as "http_connector_secret_github" or
@@ -38,17 +34,7 @@ var secretNameAnyCase = regexp.MustCompile(`(?i)` + SecretEnvPrefix + `[A-Z0-9_]
 // shorter variable's name. Header and query parameter values are checked; the URL and body never
 // are. The error names the name, never a value.
 func CheckSecretNames(v string) error {
-	for _, name := range secretNameAnyCase.FindAllString(v, -1) {
-		if isSecretName(name) {
-			continue
-		}
-		fix := fmt.Sprintf("write it as %q, in upper case, as the variable on the Outbound Connector is named", strings.ToUpper(name))
-		if len(name) == len(SecretEnvPrefix) {
-			fix = "put the variable's name after it"
-		}
-		return fmt.Errorf("%q isn't a secret name the Outbound Connector can fill in: %s", name, fix)
-	}
-	return nil
+	return secretname.Check(v)
 }
 
 // Validate reports why req can't be made, or nil if it can. The operation calls it before starting
@@ -227,8 +213,7 @@ func fillHeader(env settings.Env, name, v string) (string, error) {
 
 // isSecretName reports whether v is a secret variable's name and nothing else.
 func isSecretName(v string) bool {
-	loc := secretName.FindStringIndex(v)
-	return loc != nil && loc[0] == 0 && loc[1] == len(v)
+	return secretname.Is(v)
 }
 
 // basicCredentials is the credentials of an Authorization value v in the plain basic form, "Basic

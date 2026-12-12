@@ -10,8 +10,8 @@ mistakes to avoid.
 endpoint-description.md     the endpoint description shown in the Temporal UI
 cmd/outbound/               the Outbound Connector's process: nexushost.Main(httpconnector.Connector{})
 httpconnector/              all connector logic; settings.go has every variable it reads
-  httpcaller/               the calling plugin for callers' workers, and Request (typed call)
-  httpclient/               the drop-in *http.Client: ForWorkflow, ForActivity, New
+  httpcaller/               the calling plugin for callers' workers, Request, NewWorkflowClient and NewActivityClient (drop-in *http.Client)
+  internal/secretname/      secret-name rules (prefix, check, regex), shared by httpconnector and httpcaller
 configui/                   the setup page (make configui); gendocs/ writes docs/setup.md's tables
 clients/                    the contract (http.nexusrpc.yaml, source of truth for the wire format) and
                             the typed clients generated from it; the connector imports clients/go/httpapi
@@ -28,7 +28,7 @@ nexus-connector-shared/     code every Go connector shares (settings, Temporal c
 docs/
   setup.md                  prerequisites, running locally, Temporal Cloud
   calling-with-plugin.md  calling from Go workflows and activities: the calling plugin and the
-                            drop-in http.Client in its three forms, encryption
+                            drop-in http.Client (NewWorkflowClient in workflows, NewActivityClient in activities), encryption
   calling-nexus.md  calling through Nexus directly, from Go and other languages
   usage.md                  request options, secrets, redirects, allowed domains
   errors.md                 telling failures apart, timeouts, rate limiting, known
@@ -71,9 +71,8 @@ Connector's) does all retrying, and the caller gets the last real error.
   - On Temporal Cloud, ask the user to confirm with Temporal that it is enabled for the namespace.
     Don't assume.
 - Network access from the Outbound Connector to the URLs callers will request.
-- For the drop-in client's activity and any-program forms (`httpclient.ForActivity`, `New`), the
-  callers' namespace needs **standalone Nexus operations**: on a dev server,
-  `--dynamic-config-value nexusoperation.enableStandalone=true`.
+- For the drop-in client (`httpcaller.NewActivityClient`), the callers' namespace needs **standalone Nexus
+  operations**: on a dev server, `--dynamic-config-value nexusoperation.enableStandalone=true`.
 
 The Outbound Connector, the test caller's worker, and the starter connect to Temporal like the `temporal` CLI,
 with `envconfig`: `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`, `TEMPORAL_API_KEY`, `TEMPORAL_TLS_*`,
@@ -150,23 +149,24 @@ Go callers add the calling plugin to their worker and call with `httpcaller.Requ
 w := worker.New(c, "my-queue", worker.Options{Plugins: []worker.Plugin{httpcaller.Plugin("http-endpoint")}})
 resp, err := httpcaller.Request(ctx, httpapi.RequestInput{URL: "https://api.example.com/items"},
     workflow.NexusOperationOptions{ScheduleToCloseTimeout: time.Hour})
-hc := httpclient.ForWorkflow(ctx) // or ForActivity(ctx) in an activity, New(client, endpoint) anywhere
+hc := httpcaller.NewWorkflowClient(ctx) // in workflow code, for code written for *http.Client
+hc := httpcaller.NewActivityClient(ctx) // in an activity, for code written for *http.Client
 ```
 
-The drop-in refuses (before anything starts) a body that isn't UTF-8, an `Authorization` header
-without an `HTTP_CONNECTOR_SECRET_` name, a method the contract doesn't list, a `req.Host` other
-than the URL's, and in workflow code a request over 2 MiB once encoded; a final non-2xx comes back
-as an `*http.Response`. In an activity, return `httpclient.ActivityError(err)`, not `err`: net/http
-wraps errors in `*url.Error`, so a non-retryable one would be retried. In workflow code, never set
-`http.Client.Timeout` or a request context deadline (they are ignored, and not replay-safe); use one
-client per coroutine (`ForWorkflow` with each `workflow.Go` coroutine's own ctx: a shared one
-panics); vendor SDKs that sleep or start goroutines belong in an activity (`ForActivity`). An
-activity using `ForActivity` may make its requests in any order, from any goroutines: a retry
-rejoins each request's own operation (matched by the request's content), or sends it again if that
-operation failed. Its start-to-close timeout must be at least one connector attempt + 10s. From
-`New` or an activity, a request whose context has no deadline (`hc.Get`) can run up to 25h with
-nothing to cancel it. A caller's own `CheckRedirect` makes `http.Client` follow redirects, one
-operation per hop, whatever `HTTP_CONNECTOR_ALLOW_REDIRECTS` says (docs/calling-with-plugin.md).
+`httpcaller.NewWorkflowClient(ctx)` returns a standard `*http.Client` for workflow code; each
+request is recorded in the workflow's history as a Nexus operation, and replay gets the recorded
+response. `httpcaller.NewActivityClient(ctx)` returns a standard `*http.Client` for activity code
+(outside an activity every request fails saying so); each request is a standalone Nexus operation
+whose ID comes from the activity and the request, so a retried activity rejoins it instead of
+sending again. The drop-in refuses (before anything starts) a body that isn't UTF-8, an
+`Authorization` header without an `HTTP_CONNECTOR_SECRET_` name, a method the contract doesn't
+list, and a `req.Host` other than the URL's; a final non-2xx comes back as an `*http.Response`. In
+an activity, return `httpcaller.ActivityError(err)`, not `err`: net/http wraps errors in
+`*url.Error`, so a non-retryable one would be retried. An activity may make its requests in any
+order, from any goroutines: a retry rejoins each request's own operation (matched by the request's
+content), or sends it again if that operation failed. Its start-to-close timeout must be at least
+one connector attempt + 10s. A caller's own `CheckRedirect` makes `http.Client` follow redirects,
+one operation per hop, whatever `HTTP_CONNECTOR_ALLOW_REDIRECTS` says (docs/calling-with-plugin.md).
 
 Any language can call with a Nexus client for `HTTPService` on the endpoint
 (docs/calling-nexus.md). Go callers use `clients/go/httpapi`; `testcaller/workflow.go`
@@ -389,8 +389,8 @@ go test -short ./...                                           # skip the end-to
 - Outside the package, `cmd/outbound` uses only `Connector`; `testcaller` uses `Connector` (`New`,
   then the instance's `Register`), `AllowedDomainsEnvVar`, `AttemptTimeoutEnvVar`,
   `SecretEnvPrefix` and `SecretDomainsSuffix`; `configui` uses `Connector`, `ConfigFrom`, `New`,
-  `HTTPActivities` (`Describe`, `CheckSecretsAllowed`, `Request`) and `SecretEnvPrefix`;
-  `httpclient` uses `SecretEnvPrefix`. Each of them loads the settings the same way:
+  `HTTPActivities` (`Describe`, `CheckSecretsAllowed`, `Request`) and `SecretEnvPrefix`. Each of
+  them loads the settings the same way:
   `nexushost.Program(httpconnector.Connector{}).Load(env)`, then `Connector.New(vals, env)` or
   `httpconnector.New(httpconnector.ConfigFrom(vals), env)`. `ApplyStatus`, `Send`,
   `Validate`, `CheckDomain`, `ScheduleToClose`, `MaxDuration`, `ActivityOptions`, `RateLimitKey`,
@@ -401,12 +401,13 @@ go test -short ./...                                           # skip the end-to
   `ScheduleToClose`, `ActivityOptions`). Don't unexport them.
 - The callers' API: `httpcaller.Plugin(endpoint) worker.Plugin` (panics on an empty endpoint),
   `httpcaller.Endpoint(workflow.Context)`, `httpcaller.Request(workflow.Context, httpapi.RequestInput,
-  workflow.NexusOperationOptions)`; `httpclient.ForWorkflow(workflow.Context)`,
-  `httpclient.ForActivity(context.Context)`, `httpclient.New(client.Client, endpoint)`, each an
-  `*http.Client`. Keep the drop-in's checks before anything starts (UTF-8 body; `Authorization`
-  naming a secret, basic auth decoded to `Basic user:NAME`), and its `ForActivity` operation IDs
-  (workflow run + activity ID + the activity's `ScheduledTime` + a hash of the request + how many
-  times the attempt has made that request, with conflict policy USE_EXISTING and reuse policy
+  workflow.NexusOperationOptions)`; `httpcaller.NewWorkflowClient(workflow.Context)` and
+  `httpcaller.NewActivityClient(context.Context)`, drop-in `*http.Client`s (`NewActivityClient`
+  outside an activity: every request fails saying so); `httpcaller.ActivityError(error)`.
+  Keep the drop-in's checks before anything starts (UTF-8 body; `Authorization` naming a secret,
+  basic auth decoded to `Basic user:NAME`), and its `NewActivityClient` operation IDs (workflow run +
+  activity ID + the activity's `ScheduledTime` + a hash of the request + how many times the attempt
+  has made that request, with conflict policy USE_EXISTING and reuse policy
   ALLOW_DUPLICATE_FAILED_ONLY, rejoining a closed successful one through `GetNexusOperationHandle`):
   a retried activity must never resend a request that got through, must send again one whose
   operation failed, and must never get another request's response. `operationDeadline` and
@@ -537,14 +538,15 @@ request through the code.
   `Report(env)`, the connector's part of the startup report: its sections, with `report.Env`
   marking defaults, and its behaviour lines (what it serves, `activityLine`, `Describe`'s lines).
   `nexushost.Report` adds the task queue first and the Temporal section last.
-- `httpcaller/` — `Plugin` (`callplugin.New` for `HTTPService`), `Endpoint`, `Request`.
-- `httpclient/` — `ForWorkflow` (`workflowTransport`: `workflow.NewNexusClient`), `ForActivity` and
-  `New` (`clientTransport`: a standalone Nexus operation; `activityIDs` numbers an attempt's
-  requests, shared by every client in it, cleared when the activity's context ends); `toInput`,
-  `authorization` and `result`; `ActivityError`. The client's `CheckRedirect` returns
-  `http.ErrUseLastResponse`: the connector follows redirects. `workflowTransport` refuses an input
-  over `maxInputBytes` once encoded (else the workflow task fails for ever) and turns the SDK's
-  wrong-coroutine panic into one that names the client.
+- `httpcaller/` — `Plugin` (`callplugin.New` for `HTTPService`), `Endpoint`, `Request`;
+  `NewWorkflowClient` (`workflowTransport`: records each request as a Nexus operation in the
+  workflow's history); `NewActivityClient` (`clientTransport`: a standalone Nexus operation;
+  `activityIDs` numbers an attempt's requests, shared by every client in it, cleared when the
+  activity's context ends); `toInput`, `authorization` and `result`; `ActivityError`. Both clients'
+  `CheckRedirect` returns `http.ErrUseLastResponse`: the connector follows redirects. Outside an
+  activity, every request from `NewActivityClient` fails, saying so.
+- `internal/secretname/` — `Prefix`, `Pattern`, `Is` and `Check` (refusal for a misspelled name);
+  shared by `httpconnector` and `httpcaller` to avoid an import cycle.
 - `cmd/outbound` — the Outbound Connector's process: `nexushost.Main(httpconnector.Connector{})`.
   `nexushost` installs the logger (`logging.Install`), loads `Program(conn)` (reporting
   every problem at once, with the Temporal connection), calls `New`, prints `Report` to stderr, waits for the payload codec (`ErrStopped` means interrupted: stop
@@ -571,8 +573,9 @@ request through the code.
   make its own client (`TestNoOwnClient`): its checks go through
   `nexushost.Program(httpconnector.Connector{}).Load` and `httpconnector.New`.
 - `testcaller/` — test only: `CallerWorkflow(req, timeout)` (Nexus directly; the operation timeout,
-  0 for none), `DemoWorkflow(url)` (`httpcaller.Request`, `httpclient.ForWorkflow`, Nexus directly),
-  a worker (with `httpcaller.Plugin(EndpointName)`), a starter (`-demo`), and the end-to-end tests. `ClientOptions` (worker and starter)
+  0 for none), `DemoWorkflow(url)` (`httpcaller.Request`, `httpcaller.NewWorkflowClient` in the
+  workflow, Nexus directly), a worker (with `httpcaller.Plugin(EndpointName)`), a starter (`-demo`), and the
+  end-to-end tests. `ClientOptions` (worker and starter)
   encrypts with the demo codec when `DEMO_ENCRYPTION_KEY` is set, in a block marked
   `BEGIN ENCRYPTION (optional)` / `END ENCRYPTION (optional)`, plus an import marked
   `ENCRYPTION (optional)`; deleting them leaves working code.
@@ -596,10 +599,9 @@ See [docs/testing.md](docs/testing.md) for how to run the test workflow and the 
   at once, and that `ConfigFrom` reads only the env it is given, all through
   `nexushost.Program(Connector{})`. `TestReadSecretDomains_SecretWithScheme` covers the startup
   check on a secret holding `Bearer `/`Basic `.
-- `httpconnector/httpclient/` — `toInput`, `authorization`, `result`, and a refused request failing
-  before anything starts (`New` with a nil client); `activityOperationDeadline`, `ActivityError`;
-  and `ForWorkflow` in the SDK's test workflow environment (a request too large once encoded, a
-  client shared across coroutines).
+- `httpconnector/httpcaller/` (unit tests in `client_test.go`) — `toInput`, `authorization`,
+  `result`, and a refused request failing before anything starts; `activityOperationDeadline`,
+  `ActivityError`; `TestNewActivityClient_OutsideActivity` and `TestNewWorkflowClient_RequestTooLargeOnceEncoded` and `TestNewWorkflowClient_SharedAcrossCoroutinesPanicsClearly`.
 - `nexus-connector-shared/` — its own tests, including `settings/nobypass_test.go`, which parses
   every non-test Go file and fails on a direct environment read outside `settings/env.go`, and the
   setup page's generic tests (local only, bad requests, the profile file, external variables).
@@ -620,14 +622,12 @@ See [docs/testing.md](docs/testing.md) for how to run the test workflow and the 
   rejected at start, a secret sent within its list, a 2xx body that isn't text, and the secrets rule
   (Bearer added, in place in a header and a query parameter, Basic).
   `TestEndToEnd_CallingForms` runs `DemoWorkflow` and replays its history
-  (`worker.NewWorkflowReplayerWithOptions` with the plugin), runs an activity calling
-  `httpclient.ForActivity` twice whose first attempt fails (a counting server shows each request
-  sent once, the retry getting the first attempt's responses), and calls `httpclient.New` from
-  plain Go (200, a 404 as a response, a host not allowed as an error). It also checks that a
-  `ForWorkflow` request too large once encoded fails in the workflow instead of wedging it, and that
-  an activity returning `httpclient.ActivityError(err)` for a refused request isn't retried while
-  one returning `err` is. It sets the allowed domains to
-  `127.0.0.1`. `startDevServer` does the setup both tests share. `TestEndToEnd_EncryptedRequest`
+  (`worker.NewWorkflowReplayerWithOptions` with the plugin), runs activities calling
+  `httpcaller.NewActivityClient` whose first attempt fails (a counting server shows each request sent once,
+  the retry getting the first attempt's responses), checks that an activity returning
+  `httpcaller.ActivityError(err)` for a refused request isn't retried while one returning `err` is,
+  and checks that a final HTTP failure (404) is returned as a response, not an error. It sets the
+  allowed domains to `127.0.0.1`. `startDevServer` does the setup both tests share. `TestEndToEnd_EncryptedRequest`
   gives the Outbound Connector's client `temporalclient.Options` with `codectest.Server` (an
   `httptest` server for the demo codec) and the caller `codectest.WithDemoCodec`, then checks with
   `codectest.RequireEncrypted` that the Nexus

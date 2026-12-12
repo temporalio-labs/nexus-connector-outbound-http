@@ -105,7 +105,7 @@ func runDemo(c client.Client, url string) error {
 		return fmt.Errorf("workflow failed: %w", err)
 	}
 	log.Printf("With the calling plugin (httpcaller.Request):\n%s", result.Plugin)
-	log.Printf("With the drop-in http.Client (httpclient.ForWorkflow):\n%s", result.DropIn)
+	log.Printf("With the drop-in http.Client (httpcaller.NewWorkflowClient):\n%s", result.DropIn)
 	log.Printf("With Nexus directly (workflow.NewNexusClient):\n%s", result.Direct)
 	return nil
 }

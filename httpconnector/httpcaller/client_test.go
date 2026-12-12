@@ -1,4 +1,4 @@
-package httpclient
+package httpcaller
 
 import (
 	"bytes"
@@ -16,7 +16,6 @@ import (
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
-	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
@@ -90,9 +89,9 @@ func TestToInput(t *testing.T) {
 }
 
 // A request whose body isn't text, or whose Authorization header holds a credential, fails from
-// the client before anything starts: New's client is nil here, so starting would panic.
+// the client before anything starts: its Temporal client is nil here, so starting would panic.
 func TestRejectedBeforeStarting(t *testing.T) {
-	hc := New(nil, "http-endpoint")
+	hc := newClient(&clientTransport{logger: testLogger})
 
 	_, err := hc.Post("https://api.example.com/upload", "application/octet-stream", bytes.NewReader([]byte{0xff, 0xfe, 0x00}))
 	var appErr *temporal.ApplicationError
@@ -221,11 +220,10 @@ func TestToInput_AuthorizationAnyCase(t *testing.T) {
 	require.Equal(t, "Basic bob:"+secret, in.Headers.AdditionalProperties["authorization"])
 }
 
-// ForActivity cancels a request's operation only when the request was given up for good: its own
+// NewActivityClient cancels a request's operation only when the request was given up for good: its own
 // context ended while the activity carries on, or the activity was cancelled. An attempt that timed
 // out, or a worker that is stopping, leaves the operation running, for the retry to rejoin.
 func TestCancelOnActivityEnd(t *testing.T) {
-	require.True(t, (&clientTransport{}).cancelOnContextEnd(), "New always cancels")
 	require.True(t, cancelOnActivityEnd(nil, false), "the request's own context ended")
 	require.True(t, cancelOnActivityEnd(context.Canceled, false), "the activity was cancelled")
 	require.False(t, cancelOnActivityEnd(context.DeadlineExceeded, false), "the attempt timed out")
@@ -384,7 +382,7 @@ func TestResult_ContentLength(t *testing.T) {
 	require.Empty(t, resp.Header.Get("Content-Length"))
 }
 
-// ForActivity's operation lasts until a deadline the caller set on the request's context, if it is
+// NewActivityClient's operation lasts until a deadline the caller set on the request's context, if it is
 // earlier than the attempt's; otherwise until the activity's schedule-to-close deadline, which
 // covers every attempt; otherwise it has none (the Outbound Connector's maximum applies). It never
 // ends with the attempt, or a retry couldn't rejoin it.
@@ -418,7 +416,7 @@ func TestActivityOperationDeadline(t *testing.T) {
 func TestActivityError(t *testing.T) {
 	require.NoError(t, ActivityError(nil))
 
-	hc := New(nil, "http-endpoint")
+	hc := newClient(&clientTransport{logger: testLogger})
 	_, err := hc.Get("https://bob:pw@api.example.com/")
 	var urlErr *url.Error
 	require.ErrorAs(t, err, &urlErr, "net/http wraps the transport's error")
@@ -431,23 +429,30 @@ func TestActivityError(t *testing.T) {
 	require.Equal(t, plain, ActivityError(plain))
 }
 
+// NewActivityClient outside an activity gives a client whose every request fails, saying why, rather than
+// panicking in the SDK.
+func TestNewActivityClient_OutsideActivity(t *testing.T) {
+	_, err := NewActivityClient(context.Background()).Get("https://api.example.com/items")
+	require.ErrorContains(t, err, "ctx isn't an activity's context")
+}
+
 // A request too large for Temporal's payload limit once encoded fails in workflow code before the
 // operation is scheduled; otherwise the server would reject the workflow task, and the task would
 // be retried for ever without the workflow seeing an error. 1.2 MB of '"' is 2.4 MB as JSON.
-func TestForWorkflow_RequestTooLargeOnceEncoded(t *testing.T) {
+func TestNewWorkflowClient_RequestTooLargeOnceEncoded(t *testing.T) {
 	var s testsuite.WorkflowTestSuite
 	env := s.NewTestWorkflowEnvironment()
 	env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
-		_, err := ForWorkflow(ctx).Post("https://api.example.com/upload", "text/plain", strings.NewReader(strings.Repeat(`"`, 1_200_000)))
+		_, err := NewWorkflowClient(ctx).Post("https://api.example.com/upload", "text/plain", strings.NewReader(strings.Repeat(`"`, 1_200_000)))
 		return "", err
 	})
 	err := env.GetWorkflowError()
 	require.ErrorContains(t, err, "bytes once encoded, more than the")
 }
 
-// A ForWorkflow client used from a coroutine other than the one whose context made it panics, as
+// A NewWorkflowClient client used from a coroutine other than the one whose context made it panics, as
 // the SDK does, but saying what to do.
-func TestForWorkflow_SharedAcrossCoroutinesPanicsClearly(t *testing.T) {
+func TestNewWorkflowClient_SharedAcrossCoroutinesPanicsClearly(t *testing.T) {
 	var s testsuite.WorkflowTestSuite
 	svc := nexus.NewService(httpapi.HTTPService.ServiceName)
 	require.NoError(t, svc.Register(nexus.NewSyncOperation(httpapi.HTTPService.Request.Name(),
@@ -456,15 +461,15 @@ func TestForWorkflow_SharedAcrossCoroutinesPanicsClearly(t *testing.T) {
 		})))
 	run := func(shared bool) error {
 		env := s.NewTestWorkflowEnvironment()
-		env.SetWorkerOptions(worker.Options{Plugins: []worker.Plugin{httpcaller.Plugin("http-endpoint")}})
+		env.SetWorkerOptions(worker.Options{Plugins: []worker.Plugin{Plugin("http-endpoint")}})
 		env.RegisterNexusService(svc)
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			hc := ForWorkflow(ctx)
+			hc := NewWorkflowClient(ctx)
 			done := workflow.NewChannel(ctx)
 			var err error
 			workflow.Go(ctx, func(gctx workflow.Context) {
 				if !shared {
-					hc = ForWorkflow(gctx)
+					hc = NewWorkflowClient(gctx)
 				}
 				_, err = hc.Get("https://api.example.com/items")
 				done.Send(gctx, true)
@@ -477,5 +482,5 @@ func TestForWorkflow_SharedAcrossCoroutinesPanicsClearly(t *testing.T) {
 	require.NoError(t, run(false), "a client made with the coroutine's own ctx")
 	err := run(true)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "call ForWorkflow with each coroutine's own ctx")
+	require.Contains(t, err.Error(), "call NewWorkflowClient with each coroutine's own ctx")
 }

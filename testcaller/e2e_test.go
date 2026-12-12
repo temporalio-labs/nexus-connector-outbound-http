@@ -19,7 +19,6 @@ import (
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
-	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpclient"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/nexushost"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/temporalclient"
@@ -333,7 +332,7 @@ func startDevServer(ctx context.Context, t *testing.T) *testsuite.DevServer {
 		ExtraArgs: []string{
 			"--namespace", testcaller.Namespace,
 			"--dynamic-config-value", "activity.enableCallbacks=true",
-			// For the drop-in client's activity and any-program forms (httpclient.ForActivity, New).
+			// For the drop-in client in activities (httpcaller.NewActivityClient).
 			"--dynamic-config-value", "nexusoperation.enableStandalone=true",
 		},
 	})
@@ -473,9 +472,9 @@ func registerConnector(t *testing.T, w worker.Registry) {
 }
 
 // TestEndToEnd_CallingForms calls the Outbound Connector each way a Go caller can: DemoWorkflow
-// with the calling plugin, the drop-in http.Client and Nexus directly (and replays its history);
-// the drop-in client from an activity, whose retry rejoins its first attempt's operations instead
-// of sending again; and the drop-in client from a plain Go program.
+// with the calling plugin, the drop-in http.Client in workflow code and Nexus directly (and
+// replays its history); and the drop-in client in activities whose retries rejoin their first
+// attempt's operations instead of sending again.
 func TestEndToEnd_CallingForms(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -504,6 +503,7 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 	callerWorker.RegisterWorkflow(largeRequestWorkflow)
 	callerWorker.RegisterWorkflow(refusedWorkflow)
 	callerWorker.RegisterActivity(fetchRefused)
+	callerWorker.RegisterActivity(fetchResponse)
 	require.NoError(t, callerWorker.Start())
 	t.Cleanup(callerWorker.Stop)
 
@@ -639,30 +639,15 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 		}
 	})
 
-	t.Run("any Go program", func(t *testing.T) {
+	t.Run("a final HTTP failure is a response, not an error", func(t *testing.T) {
 		srv, hits := counting(t)
-		hc := httpclient.New(callerClient, testcaller.EndpointName)
-		resp, err := hc.Get(srv.URL + "/plain")
+		run, err := callerClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: testcaller.TaskQueue},
+			fetchWorkflow, srv.URL+"/missing", "fetchResponse")
 		require.NoError(t, err)
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.Equal(t, "/plain #1", string(body))
-
-		// A final HTTP failure is a normal response, as with http.Client.
-		resp, err = hc.Get(srv.URL + "/missing")
-		require.NoError(t, err)
-		require.Equal(t, http.StatusNotFound, resp.StatusCode)
-		body, err = io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, "no such thing\n", string(body))
+		var got []string
+		require.NoError(t, run.Get(ctx, &got))
+		require.Equal(t, []string{"404 Not Found", "no such thing\n"}, got)
 		require.Equal(t, 1, hits("/missing"), "not retried")
-
-		// A failure with no response, here a host not allowed, is an error.
-		_, err = hc.Get("https://example.com/")
-		var appErr *temporal.ApplicationError
-		require.ErrorAs(t, err, &appErr)
-		require.Contains(t, appErr.Message(), "not on the Outbound Connector's list of allowed domains")
 	})
 }
 
@@ -699,7 +684,7 @@ func fetch(ctx context.Context, hc *http.Client, url string) (string, error) {
 // fetchReordered GETs url's /a then /b on its first attempt, which then fails, and /b then /a on
 // the next.
 func fetchReordered(ctx context.Context, url string) ([]string, error) {
-	hc := httpclient.ForActivity(ctx)
+	hc := httpcaller.NewActivityClient(ctx)
 	paths := []string{"/a", "/b"}
 	if activity.GetInfo(ctx).Attempt > 1 {
 		paths = []string{"/b", "/a"}
@@ -726,7 +711,7 @@ func fetchUntil200(ctx context.Context, url string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := httpclient.ForActivity(ctx).Do(req)
+	resp, err := httpcaller.NewActivityClient(ctx).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -761,13 +746,13 @@ func pollWorkflow(ctx workflow.Context, url string) ([]string, error) {
 
 // fetchOnce GETs url with the drop-in client.
 func fetchOnce(ctx context.Context, url string) (string, error) {
-	return fetch(ctx, httpclient.ForActivity(ctx), url)
+	return fetch(ctx, httpcaller.NewActivityClient(ctx), url)
 }
 
 // fetchTwice GETs url's /first and /second with the drop-in client, then fails its first attempt,
 // so the second makes the same requests.
 func fetchTwice(ctx context.Context, url string) ([]string, error) {
-	hc := httpclient.ForActivity(ctx)
+	hc := httpcaller.NewActivityClient(ctx)
 	var got []string
 	for _, path := range []string{"/first", "/second"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+path, nil)
@@ -791,7 +776,7 @@ func fetchTwice(ctx context.Context, url string) ([]string, error) {
 	return got, nil
 }
 
-// largeRequestWorkflow POSTs 1.2 MB of '"', 2.4 MB once JSON-encoded, to url with ForWorkflow, and
+// largeRequestWorkflow POSTs 1.2 MB of '"', 2.4 MB once JSON-encoded, to url with NewWorkflowClient, and
 // returns the error it gets as its result.
 //
 // workflowcheck flags any net/http call in this test package (in package testcaller, DemoWorkflow's
@@ -800,7 +785,7 @@ func fetchTwice(ctx context.Context, url string) ([]string, error) {
 //
 //workflowcheck:ignore
 func largeRequestWorkflow(ctx workflow.Context, url string) (string, error) {
-	_, err := httpclient.ForWorkflow(ctx).Post(url, "text/plain", strings.NewReader(strings.Repeat(`"`, 1_200_000)))
+	_, err := httpcaller.NewWorkflowClient(ctx).Post(url, "text/plain", strings.NewReader(strings.Repeat(`"`, 1_200_000)))
 	if err == nil {
 		return "", errors.New("the request was sent")
 	}
@@ -820,12 +805,23 @@ func refusedWorkflow(ctx workflow.Context, wrap bool) error {
 }
 
 // fetchRefused GETs a host the Outbound Connector doesn't allow, and returns the error through
-// httpclient.ActivityError if wrap, else as it is.
+// httpcaller.ActivityError if wrap, else as it is.
 func fetchRefused(ctx context.Context, wrap bool) error {
 	refusedAttempts.Add(1)
-	_, err := fetch(ctx, httpclient.ForActivity(ctx), "https://example.com/")
+	_, err := fetch(ctx, httpcaller.NewActivityClient(ctx), "https://example.com/")
 	if wrap {
-		return httpclient.ActivityError(err)
+		return httpcaller.ActivityError(err)
 	}
 	return err
+}
+
+// fetchResponse GETs url and returns the response's status and body.
+func fetchResponse(ctx context.Context, url string) ([]string, error) {
+	resp, err := httpcaller.NewActivityClient(ctx).Get(url)
+	if err != nil {
+		return nil, httpcaller.ActivityError(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	return []string{resp.Status, string(body)}, err
 }

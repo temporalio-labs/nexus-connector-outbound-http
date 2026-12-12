@@ -9,7 +9,6 @@ import (
 
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
-	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpclient"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -53,7 +52,7 @@ type DemoResult struct {
 // DemoWorkflow GETs url three times, once each way a Go workflow can call the Outbound Connector:
 //
 //   - with the calling plugin's typed helper, httpcaller.Request;
-//   - with the drop-in http.Client, httpclient.ForWorkflow, as code written for net/http would;
+//   - with the drop-in http.Client, httpcaller.NewWorkflowClient, as code written for net/http would;
 //   - with a Nexus client of its own, naming the endpoint, as CallerWorkflow does and as workflows
 //     in other languages do.
 //
@@ -71,7 +70,7 @@ func DemoWorkflow(ctx workflow.Context, url string) (DemoResult, error) {
 	result.Plugin = resp.Status + ": " + resp.Body
 
 	// 2. The drop-in http.Client: no timeout and no context deadline, which aren't replay-safe.
-	hc := httpclient.ForWorkflow(ctx)
+	hc := httpcaller.NewWorkflowClient(ctx)
 	r, err := hc.Get(url + "?via=drop-in")
 	if err != nil {
 		return result, err
