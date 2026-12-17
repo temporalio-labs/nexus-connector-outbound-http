@@ -55,6 +55,8 @@ It handles the things every HTTP integration needs and each team tends to write 
 - **Keeping API keys out of workflow history.** A request names a key; the connector fills it in at
   send time and redacts it from responses.
 - **Limiting where requests can go.** You list the hosts it may call.
+- **Private CAs and client certificates.** Internal APIs with their own certificate authority, or
+  that require a client certificate (mTLS), are set up per host.
 
 ## When to use it
 

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/nexushost"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 )
 
@@ -16,12 +16,12 @@ const (
 	rateLimit      = RateLimitMinutesEnvVar
 	maxDuration    = MaxDurationEnvVar
 	secretPrefix   = SecretEnvPrefix
-	taskQueue      = nexushost.TaskQueueEnvVar
+	taskQueue      = runner.TaskQueueEnvVar
 	domainsSuffix  = SecretDomainsSuffix
 )
 
-// outbound is every variable the Outbound Connector reads, as nexushost loads them.
-var outbound = nexushost.Program(Connector{})
+// outbound is every variable the Outbound Connector reads, as the runner loads them.
+var outbound = runner.OutboundSettings(runner.OutboundProgram{Program: runner.Program{Settings: Sections}})
 
 // load is the connector's configuration in env, as the Outbound Connector loads it.
 func load(env settings.Map) (Config, error) {
@@ -42,6 +42,7 @@ func TestConfig_Defaults(t *testing.T) {
 		RateLimitWindow: 5 * time.Minute,
 		MaxDuration:     25 * time.Hour,
 		SecretDomains:   map[string][]string{},
+		TLS:             map[string]TLS{},
 	}, cfg)
 }
 
@@ -67,6 +68,7 @@ func TestConfig_ReadsOnlyItsEnv(t *testing.T) {
 		RateLimitWindow: 7 * time.Minute,
 		MaxDuration:     8 * time.Minute,
 		SecretDomains:   map[string][]string{secretPrefix + "PAGE": {"api.example.com"}},
+		TLS:             map[string]TLS{},
 	}, cfg)
 }
 

@@ -47,7 +47,15 @@ the `Location` from the error's detail, or set `HTTP_CONNECTOR_ALLOW_REDIRECTS=t
 [Usage — redirects](usage.md#redirects).
 
 **`... tls: failed to verify certificate`**: the API's certificate didn't verify. This isn't retried.
-Check the URL and the server's certificate.
+Check the URL and the server's certificate. If the API uses a private CA, add a TLS setup for its
+host with the CA's certificate. See [Usage — private CAs and client
+certificates](usage.md#private-cas-and-client-certificates).
+
+**`... tls: certificate required`** or **`bad certificate`**: the API requires a client certificate
+(mTLS), and the connector showed none, or one the API doesn't accept. Check that the host is on the
+TLS setup's `_DOMAINS` list and that its client certificate is the one the API expects.
+
+**`... has a TLS setup (...), so requests to it must use https`**: change the URL to `https`.
 
 ## A response contains `[REDACTED]`
 

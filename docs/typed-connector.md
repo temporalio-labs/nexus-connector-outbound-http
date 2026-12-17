@@ -24,25 +24,27 @@ fake of it (`go test ./examples/github`, which needs the `temporal` CLI). This p
    [typed clients](../clients/README.md) are generated from its own.
 
 2. **Make it a connector**, so it has all the connector's settings and runs as the connector does
-   ([github.go](../examples/github/github.go)). Embed `httpconnector.Connector`, and return your
-   own instance from `New`, embedding the `*httpconnector.HTTPActivities` that holds the rate-limit
-   cache:
+   ([github.go](../examples/github/github.go)): an `OutboundProgram` with the HTTP connector's
+   `Sections`, whose connector embeds the `*httpconnector.HTTPActivities` that holds the rate-limit
+   cache and builds it in `ConfigureConnector`:
 
    ```go
-   type Connector struct{ httpconnector.Connector }
+   var OutboundProgram = runner.OutboundProgram{
+       Program:      runner.Program{Settings: httpconnector.Sections, VerifyConfigurationValues: connector.VerifyConfigurationValues},
+       NewConnector: func() runner.OutboundConnector { return &Activities{baseURL: apiURL} },
+       EndpointName: "github-endpoint",
+   }
 
-   func (Connector) New(vals *settings.Values, env settings.Env) (connector.Instance, error) {
-       return &Activities{
-           HTTPActivities: httpconnector.New(httpconnector.ConfigFrom(vals), env),
-           baseURL:        apiURL,
-           useToken:       settings.Get(env, tokenVar) != "",
-       }, nil
+   func (a *Activities) ConfigureConnector(vals *settings.Values, env settings.Env) error {
+       a.HTTPActivities = httpconnector.New(httpconnector.ConfigFrom(vals), env)
+       a.useToken = settings.Get(env, tokenVar) != ""
+       return nil
    }
    ```
 
-   [worker/main.go](../examples/github/worker/main.go) runs it: `nexushost.Main(github.Connector{})`.
+   [worker/main.go](../examples/github/worker/main.go) runs it: `runner.RunOutboundConnector(github.OutboundProgram)`.
 
-3. **Register the operation.** The instance's `Register` serves your service in place of
+3. **Register the operation.** Its `RegisterNexusOperationHandlers` serves your service in place of
    `HTTPService`. Its operation starts an activity, as the connector's own does: `ScheduleToClose`
    makes it retry until shortly before the caller's timeout, and `ActivityOptions` gives it the
    connector's attempt timeout and retry policy.
@@ -55,7 +57,7 @@ fake of it (`go test ./examples/github`, which needs the `temporal` CLI). This p
 
 4. **Write the activity.** It builds the request and calls `Request`. A token is optional for
    GitHub, and a request naming an unset secret fails, so the request names the token's secret
-   variable (never the token) only when `New` found it set:
+   variable (never the token) only when `ConfigureConnector` found it set:
 
    ```go
    headers := map[string]string{"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}

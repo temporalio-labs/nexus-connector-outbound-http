@@ -12,9 +12,9 @@ import (
 
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/connector"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/connector"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/report"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/temporalnexus"
@@ -30,21 +30,13 @@ const apiURL = "https://api.github.com"
 // environment sets it, with HTTP_CONNECTOR_SECRET_GITHUB_DOMAINS=api.github.com.
 const tokenVar = httpconnector.SecretEnvPrefix + "GITHUB"
 
-// Connector is the typed connector, for nexushost to run. It has the HTTP connector's settings (allowed
-// domains, secrets, timeouts, rate limit window) and serves GitHubService in place of HTTPService.
-type Connector struct{ httpconnector.Connector }
-
-// Command is how to run the typed connector's worker.
-func (Connector) Command() string { return "go run ./examples/github/worker" }
-
-// New is the typed connector, configured as the HTTP connector is. A request naming an unset
-// secret fails, so the token is named only if it is set.
-func (Connector) New(vals *settings.Values, env settings.Env) (connector.Instance, error) {
-	return &Activities{
-		HTTPActivities: httpconnector.New(httpconnector.ConfigFrom(vals), env),
-		baseURL:        apiURL,
-		useToken:       settings.Get(env, tokenVar) != "",
-	}, nil
+// OutboundProgram is the typed connector's Outbound Connector, as worker/main.go runs it: the HTTP
+// connector's settings (allowed domains, secrets, timeouts, rate limit window), serving
+// GitHubService in place of HTTPService.
+var OutboundProgram = runner.OutboundProgram{
+	Program:      runner.Program{Settings: httpconnector.Sections, VerifyConfigurationValues: connector.VerifyConfigurationValues},
+	NewConnector: func() runner.OutboundConnector { return &Activities{baseURL: apiURL} },
+	EndpointName: "github-endpoint",
 }
 
 // Activities is the typed connector: the HTTP connector's calls and rate-limit cache, used in-process, plus
@@ -55,9 +47,23 @@ type Activities struct {
 	useToken bool
 }
 
-// Register registers GitHubService, whose operation starts GetLatestRelease as a standalone
-// activity, as the HTTP connector's own operation starts Request.
-func (a *Activities) Register(r worker.Registry) {
+// ConfigureConnector configures the typed connector as the HTTP connector is. A request naming an
+// unset secret fails, so the token is named only if it is set.
+func (a *Activities) ConfigureConnector(vals *settings.Values, env settings.Env) error {
+	a.HTTPActivities = httpconnector.New(httpconnector.ConfigFrom(vals), env)
+	a.useToken = settings.Get(env, tokenVar) != ""
+	return nil
+}
+
+// WaitUntilExternalSystemIsReachable returns nil at once, as the HTTP connector's does.
+func (a *Activities) WaitUntilExternalSystemIsReachable(context.Context) error { return nil }
+
+// ReleaseResources does nothing: nothing stays open between requests.
+func (a *Activities) ReleaseResources() error { return nil }
+
+// RegisterNexusOperationHandlers registers GitHubService, whose operation starts GetLatestRelease
+// as a standalone activity, as the HTTP connector's own operation starts Request.
+func (a *Activities) RegisterNexusOperationHandlers(r worker.Registry) {
 	svc := nexus.NewService(ServiceName)
 	svc.MustRegister(temporalnexus.MustNewTemporalOperation(temporalnexus.TemporalOperationOptions[ReleaseInput, Release]{
 		Name: GetLatestRelease.Name(),
@@ -74,13 +80,6 @@ func (a *Activities) Register(r worker.Registry) {
 	}))
 	r.RegisterNexusService(svc)
 	r.RegisterActivity(a.GetLatestRelease)
-}
-
-// Report is the HTTP connector's startup report, naming the service this worker serves.
-func (a *Activities) Report(env settings.Env) ([]report.Section, []string) {
-	sections, behavior := a.HTTPActivities.Report(env)
-	behavior[0] = "Serve the " + ServiceName + " Nexus service, with the operation " + GetLatestRelease.Name() + "."
-	return sections, behavior
 }
 
 // request is the HTTP request for in's latest release.

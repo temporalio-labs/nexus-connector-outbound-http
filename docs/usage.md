@@ -100,6 +100,33 @@ the addresses they resolve to.
 
 A secret's `_DOMAINS` list is written the same way.
 
+## Private CAs and client certificates
+
+By default, a server's certificate must be signed by a certificate authority the system trusts, and
+the connector shows no client certificate. For an internal API with its own CA, or one that requires
+a client certificate (mTLS), add a TLS setup: a name, the hosts it is for, and its files.
+
+```bash
+export HTTP_CONNECTOR_TLS_INTERNAL_DOMAINS=internal.example.com
+export HTTP_CONNECTOR_TLS_INTERNAL_SERVER_CA_CERT_PATH=/etc/certs/internal-ca.pem   # the CA that signed the server's certificate
+export HTTP_CONNECTOR_TLS_INTERNAL_CLIENT_CERT_PATH=/etc/certs/connector.pem        # for mTLS, with its key
+export HTTP_CONNECTOR_TLS_INTERNAL_CLIENT_KEY_PATH=/etc/certs/connector-key.pem
+```
+
+Set the CA, the client certificate and key, or all three. Files are PEM, and they are read and
+checked when the connector starts; a file that is missing or doesn't parse stops it. Certificates
+that are replaced on disk take effect at the next restart.
+
+- `_DOMAINS` is written like the allowed domains. The hosts must also be allowed by
+  `HTTP_CONNECTOR_ALLOWED_DOMAINS`: a TLS setup doesn't allow a host.
+- A host on two setups' lists uses the one whose entry is most specific, so `api.example.com` in one
+  setup wins over `example.com` in another. The same entry on two lists stops the connector at
+  startup.
+- A client certificate is shown only to its setup's hosts. Each hop of a redirect uses its own
+  host's setup, or none.
+- A request to a host with a setup must use `https`. An `http` URL to it, or a redirect to one, is
+  refused rather than sent unencrypted.
+
 ## Call over HTTP
 
 You can also start the operation with an HTTP POST to the server's Nexus endpoint. Start the dev

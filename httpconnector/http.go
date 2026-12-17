@@ -23,7 +23,6 @@ import (
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/connector"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
@@ -34,8 +33,8 @@ import (
 )
 
 // HTTPActivities is the HTTP connector's calls, Send and the Request activity that runs it, plus
-// the rate-limit cache they share: the connector, configured (a connector.Instance). Register one
-// instance per worker, so every call on that worker shares the cache.
+// the rate-limit cache they share: the connector, configured (connector.Outbound wraps it). Register
+// one instance per worker, so every call on that worker shares the cache.
 type HTTPActivities struct {
 	lim            *limiter
 	domains        []string      // allowed domains; nil allows any host (DisableAllowlist)
@@ -47,10 +46,12 @@ type HTTPActivities struct {
 	secretDomains map[string][]string
 	// env is where secrets are read from when a request names one.
 	env settings.Env
+	// transport sends requests: Go's default, or a tlsRouter when there are TLS setups.
+	transport http.RoundTripper
 }
 
 // Config is the HTTP connector's configuration. ConfigFrom reads it from the environment variables
-// named here (see Connector.Settings), checking each.
+// named here (see Sections), checking each.
 type Config struct {
 	// AllowedDomains are the hosts requests may go to, each with its subdomains
 	// (AllowedDomainsEnvVar), lower case; nil allows any host (DisableAllowlist).
@@ -67,6 +68,9 @@ type Config struct {
 	// SecretDomains maps each secret variable to the domains it may be sent to, from its
 	// SecretDomainsSuffix variable (see ReadSecretDomains); nil allows any allowed host.
 	SecretDomains map[string][]string
+	// TLS maps each TLS setup's name to the hosts it is for and their TLS configuration
+	// (TLSEnvPrefix; see readTLS). Hosts with none use the system's CAs and no client certificate.
+	TLS map[string]TLS
 }
 
 // New returns HTTPActivities with cfg and an empty rate-limit cache. Requests' secrets are read
@@ -80,10 +84,9 @@ func New(cfg Config, env settings.Env) *HTTPActivities {
 		attemptTimeout: cfg.AttemptTimeout,
 		secretDomains:  cfg.SecretDomains,
 		env:            env,
+		transport:      newTransport(http.DefaultTransport, cfg.TLS),
 	}
 }
-
-var _ connector.Instance = (*HTTPActivities)(nil)
 
 // Register registers the HTTPService Nexus service and the Request activity on w. Everything uses
 // a, so every call on the worker shares one rate-limit cache.
@@ -133,6 +136,9 @@ func (a *HTTPActivities) checkStart(ctx context.Context, req httpapi.RequestInpu
 		err = a.CheckDomain(req.URL)
 	}
 	if err == nil {
+		err = a.CheckTLS(req.URL)
+	}
+	if err == nil {
 		err = a.CheckSecretDomains(req)
 	}
 	var total time.Duration
@@ -150,12 +156,6 @@ func (a *HTTPActivities) checkStart(ctx context.Context, req httpapi.RequestInpu
 	}
 	return total, nil
 }
-
-// Wait returns nil at once: the HTTP connector has nothing to wait for before it serves.
-func (a *HTTPActivities) Wait(context.Context) error { return nil }
-
-// Close does nothing: the HTTP connector holds nothing open between requests.
-func (a *HTTPActivities) Close() error { return nil }
 
 // The retry policy backs off from backoffInitial, three times longer each attempt, up to
 // backoffMax: 5s, 15s, 45s, 2m15s, then every 5m. A failing endpoint is rarely helped by being
@@ -293,6 +293,9 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 		err = a.CheckDomain(req.URL)
 	}
 	if err == nil {
+		err = a.CheckTLS(req.URL)
+	}
+	if err == nil {
 		err = a.CheckSecretDomains(req)
 	}
 	if err != nil {
@@ -307,7 +310,7 @@ func (a *HTTPActivities) Send(ctx context.Context, req httpapi.RequestInput) (ht
 
 	secrets := secrets(a.env, req)
 	start := time.Now()
-	guard := &locationGuard{base: http.DefaultTransport}
+	guard := &locationGuard{base: a.transport}
 	resp, err := (&http.Client{Timeout: a.requestTimeout(), CheckRedirect: a.checkRedirect(secretHeaders(req)), Transport: guard}).Do(httpReq)
 	guard.restore(resp)
 	if err != nil {

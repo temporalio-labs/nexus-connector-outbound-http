@@ -98,6 +98,17 @@ Secrets, such as API keys, that requests name rather than carry, each with the h
 | `HTTP_CONNECTOR_SECRET_<NAME>` (secret) |  |  | The secret, such as an API key: only the key, such as `sk_live_...`, never a scheme such as `Bearer `. Requests name the variable, never the value, in a header or query parameter value, and the Outbound Connector puts the key in its place, so the value stays out of workflow history; an `Authorization` header that is only the name is sent as `Bearer <key>`. It is redacted from responses and errors. A value starting with `Bearer ` or `Basic `, or of the form `<scheme> <key>` such as `token ghp_...`, stops the Outbound Connector at startup, as does a name with anything but A-Z, 0-9 and _ after the prefix. |
 | `HTTP_CONNECTOR_SECRET_<NAME>_DOMAINS` | for each secret |  | Where the secret may be sent: a list like `HTTP_CONNECTOR_ALLOWED_DOMAINS`, such as `api.github.com`, or `DISABLE ALLOWLIST` for any host the Outbound Connector may call. A request that would send the secret anywhere else fails without being sent. A secret without its list, or a list without its secret, stops the Outbound Connector at startup. Never a secret itself. |
 
+### TLS
+
+Private certificate authorities and client certificates (mTLS) for some hosts. Each setup has a name, its hosts and its files; every file is read and checked at startup, and a client certificate is shown only to its setup's hosts, including on a redirect. Hosts with no setup use the system's certificate authorities and no client certificate. See [Usage — private CAs and client certificates](usage.md#private-cas-and-client-certificates).
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `HTTP_CONNECTOR_TLS_<NAME>_DOMAINS` | for each TLS setup |  | The hosts this TLS setup is for: a list like `HTTP_CONNECTOR_ALLOWED_DOMAINS`, such as `internal.example.com`. Requests to them use its CA and client certificate, and must use https. A host on two setups' lists uses the one whose entry is most specific; the same entry on two lists stops the Outbound Connector at startup. |
+| `HTTP_CONNECTOR_TLS_<NAME>_SERVER_CA_CERT_PATH` |  |  | The path to the certificate (PEM) of the authority that signed these hosts' certificates, if it isn't a public one. Unset: the system's certificate authorities. |
+| `HTTP_CONNECTOR_TLS_<NAME>_CLIENT_CERT_PATH` |  |  | For mTLS: the path to the client certificate (PEM) shown to these hosts, with its key. |
+| `HTTP_CONNECTOR_TLS_<NAME>_CLIENT_KEY_PATH` |  |  | For mTLS: the path to the client certificate's private key (PEM). |
+
 ### Requests
 
 | Variable | Required | Default | Meaning |
@@ -129,7 +140,7 @@ gRPC headers sent with every call to Temporal: `TEMPORAL_GRPC_META_<NAME>` sends
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `TEMPORAL_ADDRESS` |  | localhost:7233 | The Temporal frontend's `host:port`; for Temporal Cloud, the namespace's gRPC endpoint. The Temporal SDK's `envconfig` reads this and every variable below as the `temporal` CLI does: each one that is set overrides the profile file's value. See [Connecting to Temporal Cloud or another server](#connecting-to-temporal-cloud-or-another-server). |
-| `TEMPORAL_NAMESPACE` | unless the profile file sets it |  | The namespace the Outbound Connector runs in. The Nexus endpoint must target it and `NEXUS_TASK_QUEUE`. There is no default: the Outbound Connector won't start unless this or the profile file sets it. |
+| `TEMPORAL_NAMESPACE` | unless the profile file sets it |  | The namespace the Outbound Connector runs in. Its Nexus endpoint must target it and `NEXUS_TASK_QUEUE`. There is no default: the Outbound Connector won't start unless this or the profile file sets it. |
 | `TEMPORAL_API_KEY` (secret) |  | none | An API key, for a Temporal Cloud namespace that uses API key authentication. Turns on TLS unless `TEMPORAL_TLS` is `false`. |
 | `TEMPORAL_PROFILE` |  | default | The profile to read from the profile file. If it is set and the file has no such profile, the program can't connect; `default` may be missing. |
 | `TEMPORAL_CONFIG_FILE` |  | temporalio/temporal.toml in the user's config directory | The profile file, which `temporal config set` writes. A missing file is fine: only the variables apply. The user's config directory is `~/.config` on Linux (or `$XDG_CONFIG_HOME`) and `~/Library/Application Support` on macOS. |

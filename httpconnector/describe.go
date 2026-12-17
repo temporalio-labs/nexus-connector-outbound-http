@@ -7,65 +7,58 @@ import (
 	"strings"
 
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/deadline"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/report"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 )
-
-// Report is the HTTP connector's settings, defaults marked, for the startup report, and what it
-// will do with them: what it serves, how each call runs, and Describe's lines. env is where the
-// settings were read from. The host adds the task queue and the Temporal connection. It names
-// secret variables, never their values.
-func (a *HTTPActivities) Report(env settings.Env) ([]report.Section, []string) {
-	domains := DisableAllowlist
-	if a.domains != nil {
-		domains = strings.Join(a.domains, ", ")
-	}
-	sections := []report.Section{
-		{Title: "Allowed hosts", Settings: []report.Setting{{Name: AllowedDomainsEnvVar, Value: domains}}},
-		{Title: "Requests", Settings: []report.Setting{
-			report.Env(env, AllowRedirectsEnvVar, a.allowRedirects),
-			report.Env(env, AttemptTimeoutEnvVar, a.attemptTimeout),
-			report.Env(env, RateLimitMinutesEnvVar, a.lim.ttl),
-			report.Env(env, MaxDurationEnvVar, a.maxTotal),
-		}},
-	}
-	behavior := append([]string{"Serve the HTTPService Nexus service, with the operation request.", activityLine}, a.Describe()...)
-	return sections, append(behavior, a.warnings(env)...)
-}
 
 // minSecretLength is the shortest secret that doesn't draw a warning. Every place a secret appears
 // in a response is redacted, so a short one, such as "1", would also redact text that merely holds
 // it, changing the data the caller gets.
 const minSecretLength = 8
 
-// warnings are settings that are allowed but probably mistakes, for the startup report. They name
-// variables, never a secret's value.
-func (a *HTTPActivities) warnings(env settings.Env) []string {
+// Warnings are settings that are allowed but probably mistakes, for the startup log (through
+// VerifyConfigurationValues) and the setup page. They name variables, never a secret's value.
+func (a *HTTPActivities) Warnings(env settings.Env) []string {
 	var lines []string
 	if a.maxTotal < a.attemptTimeout+deadline.CallbackMargin {
-		lines = append(lines, fmt.Sprintf("Warning: %s (%s) is shorter than one attempt (%s, %s) plus %s, so a call "+
+		lines = append(lines, fmt.Sprintf("%s (%s) is shorter than one attempt (%s, %s) plus %s, so a call "+
 			"with no timeout of its own, or a longer one, can't finish even one attempt.",
 			MaxDurationEnvVar, a.maxTotal, AttemptTimeoutEnvVar, a.attemptTimeout, deadline.CallbackMargin))
 	}
 	for _, name := range slices.Sorted(maps.Keys(a.secretDomains)) {
 		if len(lookupSecret(env, name)) < minSecretLength {
-			lines = append(lines, fmt.Sprintf("Warning: %s is shorter than %d characters. Every place it appears in a response "+
+			lines = append(lines, fmt.Sprintf("%s is shorter than %d characters. Every place it appears in a response "+
 				"is redacted, so text that merely holds it is changed too.", name, minSecretLength))
 		}
 	}
 	return lines
 }
 
-// Describe is the Outbound Connector's setup as lines to log at startup: the allowed domains, or that the
-// allowlist is disabled, then each secret variable and the hosts it may be sent to. It names
+// Describe is the Outbound Connector's setup as lines for the setup page's Test: the allowed domains, or that the
+// allowlist is disabled, then each secret variable and the hosts it may be sent to, then each TLS
+// setup, its hosts, and whether it has its own CA and a client certificate. It names
 // variables and domains, never a secret's value.
 func (a *HTTPActivities) Describe() []string {
 	lines := []string{allowlistLine(a.domains)}
 	if len(a.secretDomains) == 0 {
-		return append(lines, "Secrets: none")
+		lines = append(lines, "Secrets: none")
 	}
 	for _, name := range slices.Sorted(maps.Keys(a.secretDomains)) {
 		lines = append(lines, fmt.Sprintf("Secret %s may be sent to: %s", name, secretHostsLine(a.secretDomains[name], a.domains)))
+	}
+	r, ok := a.transport.(*tlsRouter)
+	if !ok {
+		return lines
+	}
+	for _, rt := range r.routes {
+		cfg := rt.transport.TLSClientConfig
+		ca, cert := "the system's certificate authorities", "no client certificate"
+		if cfg.RootCAs != nil {
+			ca = "its own CA"
+		}
+		if len(cfg.Certificates) > 0 {
+			cert = "a client certificate (mTLS)"
+		}
+		lines = append(lines, fmt.Sprintf("TLS setup %s, for %s: %s, %s", TLSEnvPrefix+rt.name, strings.Join(rt.domains, ", "), ca, cert))
 	}
 	return lines
 }
@@ -88,6 +81,6 @@ func secretHostsLine(secretDomains, allowed []string) string {
 	}
 }
 
-// activityLine says how each call runs, for the startup report.
-var activityLine = fmt.Sprintf("Run each call as a standalone activity, retried with this connector's policy until 10 seconds "+
+// ActivityLine says how each call runs, for the setup page's Test.
+var ActivityLine = fmt.Sprintf("Run each call as a standalone activity, retried with this connector's policy until 10 seconds "+
 	"before the caller's Nexus operation times out, or %s.", MaxDurationEnvVar)

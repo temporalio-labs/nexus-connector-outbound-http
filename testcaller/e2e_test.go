@@ -17,9 +17,10 @@ import (
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/connector"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/nexushost"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/temporalclient"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/test/codectest"
@@ -463,12 +464,12 @@ func TestEndToEnd_EncryptedRequest(t *testing.T) {
 // environment as the program configures itself.
 func registerConnector(t *testing.T, w worker.Registry) {
 	t.Helper()
-	t.Setenv(nexushost.TaskQueueEnvVar, connectorTaskQueue)
-	vals, err := nexushost.Program(httpconnector.Connector{}).Load(settings.OS())
+	t.Setenv(runner.TaskQueueEnvVar, connectorTaskQueue)
+	vals, err := runner.OutboundSettings(connector.OutboundProgram).Load(settings.OS())
 	require.NoError(t, err)
-	inst, err := httpconnector.Connector{}.New(vals, settings.OS())
-	require.NoError(t, err)
-	inst.Register(w)
+	conn := connector.OutboundProgram.NewConnector()
+	require.NoError(t, conn.ConfigureConnector(vals, settings.OS()))
+	conn.RegisterNexusOperationHandlers(w)
 }
 
 // TestEndToEnd_CallingForms calls the Outbound Connector each way a Go caller can: DemoWorkflow
