@@ -57,6 +57,10 @@ TLS setup's `_DOMAINS` list and that its client certificate is the one the API e
 
 **`... has a TLS setup (...), so requests to it must use https`**: change the URL to `https`.
 
+**`... is an http URL, and the Outbound Connector allows only https unless HTTP_CONNECTOR_ALLOW_HTTP is true`**:
+change the URL to `https`. If the API only serves `http`, set `HTTP_CONNECTOR_ALLOW_HTTP=true` on the
+Outbound Connector; requests to it, secrets included, are then sent unencrypted.
+
 ## A response contains `[REDACTED]`
 
 The API echoed a secret back, and the connector replaced it so it doesn't reach workflow history.

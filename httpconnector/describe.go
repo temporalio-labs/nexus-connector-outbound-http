@@ -1,6 +1,7 @@
 package httpconnector
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,10 +11,24 @@ import (
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 )
 
-// minSecretLength is the shortest secret that doesn't draw a warning. Every place a secret appears
-// in a response is redacted, so a short one, such as "1", would also redact text that merely holds
-// it, changing the data the caller gets.
+// minSecretLength is the shortest secret allowed. Every place a secret appears in a response is
+// redacted, so a short one, such as "1", would also redact text that merely holds it, changing the
+// data the caller gets.
 const minSecretLength = 8
+
+// Problems are settings no single variable's check can refuse, each of which stops the Outbound
+// Connector at startup (through VerifyConfigurationValues): a secret shorter than minSecretLength.
+// They name variables, never a secret's value.
+func (a *HTTPActivities) Problems(env settings.Env) error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(a.secretDomains)) {
+		if len(lookupSecret(env, name)) < minSecretLength {
+			errs = append(errs, fmt.Errorf("%s is shorter than %d characters. Every place a secret appears in a response "+
+				"is redacted, so text that merely holds a short one would be changed too", name, minSecretLength))
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // Warnings are settings that are allowed but probably mistakes, for the startup log (through
 // VerifyConfigurationValues) and the setup page. They name variables, never a secret's value.
@@ -23,12 +38,6 @@ func (a *HTTPActivities) Warnings(env settings.Env) []string {
 		lines = append(lines, fmt.Sprintf("%s (%s) is shorter than one attempt (%s, %s) plus %s, so a call "+
 			"with no timeout of its own, or a longer one, can't finish even one attempt.",
 			MaxDurationEnvVar, a.maxTotal, AttemptTimeoutEnvVar, a.attemptTimeout, deadline.CallbackMargin))
-	}
-	for _, name := range slices.Sorted(maps.Keys(a.secretDomains)) {
-		if len(lookupSecret(env, name)) < minSecretLength {
-			lines = append(lines, fmt.Sprintf("%s is shorter than %d characters. Every place it appears in a response "+
-				"is redacted, so text that merely holds it is changed too.", name, minSecretLength))
-		}
 	}
 	return lines
 }

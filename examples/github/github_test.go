@@ -106,6 +106,7 @@ func TestEndToEnd(t *testing.T) {
 	// The typed connector, loaded as the worker loads it, calling the fake instead of GitHub.
 	t.Setenv(runner.TaskQueueEnvVar, taskQueue)
 	t.Setenv(httpconnector.AllowedDomainsEnvVar, "127.0.0.1")
+	t.Setenv(httpconnector.AllowHTTPEnvVar, "true")
 	t.Setenv(httpconnector.AttemptTimeoutEnvVar, "10")
 	vals, err := runner.OutboundSettings(OutboundProgram).Load(settings.OS())
 	require.NoError(t, err)

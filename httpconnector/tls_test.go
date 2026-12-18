@@ -24,6 +24,7 @@ func newWithTLS(t *testing.T, setups map[string]TLS) *HTTPActivities {
 		MaxDuration:     25 * time.Hour,
 		SecretDomains:   map[string][]string{},
 		AllowRedirects:  true,
+		AllowHTTP:       true,
 		TLS:             setups,
 	}, settings.OS())
 }
@@ -105,6 +106,26 @@ func TestTLSRouter_Route(t *testing.T) {
 
 func TestNewTransport_NoSetupsIsTheBase(t *testing.T) {
 	require.Equal(t, http.DefaultTransport, newTransport(http.DefaultTransport, nil))
+}
+
+// Unless HTTP_CONNECTOR_ALLOW_HTTP is true, an http URL is refused for good, unsent, naming the
+// variable; https is allowed.
+func TestRequest_HTTPRefusedByDefault(t *testing.T) {
+	srv, hits := countingServer(t, http.StatusOK, "ok")
+	a := New(Config{RateLimitWindow: testWindow, AttemptTimeout: DefaultAttemptTimeout, MaxDuration: time.Hour}, settings.Map{})
+
+	require.NoError(t, a.CheckTLS("https://api.example.com/x"))
+	require.ErrorContains(t, a.CheckTLS(srv.URL), `"127.0.0.1" is an http URL, and the Outbound Connector allows only https unless HTTP_CONNECTOR_ALLOW_HTTP is true`)
+	_, err := runRequest(t, a, get(srv.URL))
+	ae := appErr(t, err)
+	require.Equal(t, httpcaller.ErrorTypeInvalidRequest, ae.Type())
+	require.True(t, ae.NonRetryable())
+	require.Zero(t, hits.Load(), "not sent")
+
+	a.allowHTTP = true
+	_, err = runRequest(t, a, get(srv.URL))
+	require.NoError(t, err)
+	require.Equal(t, int32(1), hits.Load())
 }
 
 func TestRequest_HTTPToATLSHostRefused(t *testing.T) {

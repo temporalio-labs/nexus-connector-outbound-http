@@ -18,7 +18,7 @@ var Sections = []*settings.Section{
 	{Title: "Secrets", Families: []*settings.Family{secretsFamily.Family}},
 	{Title: "TLS", Families: []*settings.Family{tlsFamily.Family}},
 	{Title: "Requests", Variables: []*settings.Variable{
-		allowRedirectsSetting.Variable, attemptTimeoutSetting.Variable, rateLimitSetting.Variable,
+		allowHTTPSetting.Variable, allowRedirectsSetting.Variable, attemptTimeoutSetting.Variable, rateLimitSetting.Variable,
 		maxDurationSetting.Variable,
 	}},
 	networkSection,
@@ -34,6 +34,7 @@ func ConfigFrom(vals *settings.Values) Config {
 	return Config{
 		AllowedDomains:  allowedDomainsSetting.From(vals),
 		AllowRedirects:  allowRedirectsSetting.From(vals),
+		AllowHTTP:       allowHTTPSetting.From(vals),
 		AttemptTimeout:  attemptTimeoutSetting.From(vals),
 		RateLimitWindow: rateLimitSetting.From(vals),
 		MaxDuration:     maxDurationSetting.From(vals),
@@ -92,6 +93,16 @@ var secretsFamily = settings.DefineFamily(settings.Family{
 	Docs:    "See [Usage — API keys and secrets](usage.md#api-keys-and-secrets).",
 }, func(env settings.Env) (map[string][]string, error) {
 	return ReadSecretDomains(env.Environ())
+})
+
+var allowHTTPSetting = settings.Define(settings.Variable{
+	Name:    AllowHTTPEnvVar,
+	Default: "false",
+	Help: "`true` to allow requests and redirects to `http` URLs, which are sent unencrypted, secrets included. " +
+		"`false` allows only `https`: a request to an `http` URL fails, not retried, without being sent. " +
+		"Takes any value Go's `strconv.ParseBool` does.",
+}, func(v string) (bool, error) {
+	return settings.Bool(AllowHTTPEnvVar)(strings.TrimSpace(v))
 })
 
 var allowRedirectsSetting = settings.Define(settings.Variable{

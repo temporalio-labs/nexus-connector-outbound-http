@@ -36,10 +36,10 @@ var OutboundProgram = runner.OutboundProgram{
 // SetupPageTitle is the setup page's title.
 const SetupPageTitle = "HTTP connector setup"
 
-// VerifyConfigurationValues returns the settings that are allowed but probably mistakes: a
-// HTTP_CONNECTOR_MAX_DURATION_MINUTES shorter than one attempt, and a secret too short to redact
-// safely. The startup log and the setup page show them. Every check that stops the program is a
-// variable's own.
+// VerifyConfigurationValues returns a secret too short to redact safely as a problem, which stops
+// the program, and a HTTP_CONNECTOR_MAX_DURATION_MINUTES shorter than one attempt as a warning. The
+// startup log and the setup page show both.
 func VerifyConfigurationValues(values *settings.Values, env settings.Env) (warnings []string, problems error) {
-	return httpconnector.New(httpconnector.ConfigFrom(values), env).Warnings(env), nil
+	a := httpconnector.New(httpconnector.ConfigFrom(values), env)
+	return a.Warnings(env), a.Problems(env)
 }

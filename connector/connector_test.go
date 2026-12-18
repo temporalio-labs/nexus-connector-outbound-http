@@ -30,7 +30,7 @@ func TestOutboundConnector(t *testing.T) {
 	connectortest.TestOutboundConnector(t, connectortest.OutboundTest{
 		Program: OutboundProgram,
 		Environment: func(*testing.T) settings.Map {
-			return settings.Map{httpconnector.AllowedDomainsEnvVar: "127.0.0.1", httpconnector.AttemptTimeoutEnvVar: "10"}
+			return settings.Map{httpconnector.AllowedDomainsEnvVar: "127.0.0.1", httpconnector.AttemptTimeoutEnvVar: "10", httpconnector.AllowHTTPEnvVar: "true"}
 		},
 		Calls: []connectortest.OperationCall{{
 			Service:   httpapi.HTTPService.ServiceName,

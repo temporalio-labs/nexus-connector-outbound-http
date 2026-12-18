@@ -12,6 +12,7 @@ import (
 const (
 	allowedDomains = AllowedDomainsEnvVar
 	allowRedirects = AllowRedirectsEnvVar
+	allowHTTP      = AllowHTTPEnvVar
 	attemptTimeout = AttemptTimeoutEnvVar
 	rateLimit      = RateLimitMinutesEnvVar
 	maxDuration    = MaxDurationEnvVar
@@ -57,6 +58,7 @@ func TestConfig_ReadsOnlyItsEnv(t *testing.T) {
 		maxDuration:                           "8",
 		attemptTimeout:                        "30",
 		allowRedirects:                        "true",
+		allowHTTP:                             "true",
 		secretPrefix + "PAGE":                 "from_the_env",
 		secretPrefix + "PAGE" + domainsSuffix: "api.example.com",
 	})
@@ -64,6 +66,7 @@ func TestConfig_ReadsOnlyItsEnv(t *testing.T) {
 	require.Equal(t, Config{
 		AllowedDomains:  []string{"example.com"},
 		AllowRedirects:  true,
+		AllowHTTP:       true,
 		AttemptTimeout:  30 * time.Second,
 		RateLimitWindow: 7 * time.Minute,
 		MaxDuration:     8 * time.Minute,
@@ -74,8 +77,8 @@ func TestConfig_ReadsOnlyItsEnv(t *testing.T) {
 
 // Load checks every variable before failing, so one error names every invalid value.
 func TestLoad_ReportsEveryInvalidValue(t *testing.T) {
-	_, err := load(settings.Map{rateLimit: "0", allowedDomains: "", allowRedirects: "yes", maxDuration: "1h"})
-	for _, name := range []string{rateLimit, allowedDomains, allowRedirects, maxDuration} {
+	_, err := load(settings.Map{rateLimit: "0", allowedDomains: "", allowRedirects: "yes", allowHTTP: "yes", maxDuration: "1h"})
+	for _, name := range []string{rateLimit, allowedDomains, allowRedirects, allowHTTP, maxDuration} {
 		require.ErrorContains(t, err, name)
 	}
 }

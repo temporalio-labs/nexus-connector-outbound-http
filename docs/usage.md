@@ -24,7 +24,7 @@ Outbound Connector.
 
 | Field | Required | Default | What it does |
 |---|---|---|---|
-| `url` | **Yes** | | Absolute `http` or `https` URL. |
+| `url` | **Yes** | | Absolute `https` URL, or `http` if the Outbound Connector sets `HTTP_CONNECTOR_ALLOW_HTTP=true`. |
 | `method` | No | `GET` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, or `OPTIONS`, in upper case. |
 | `headers` | No | none | Request headers. A value can name an API key; see [API keys and secrets](#api-keys-and-secrets). |
 | `queryParams` | No | none | Query parameters, added after any query already in the URL. A value can name an API key. |

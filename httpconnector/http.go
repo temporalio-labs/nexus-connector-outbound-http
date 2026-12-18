@@ -39,6 +39,7 @@ type HTTPActivities struct {
 	lim            *limiter
 	domains        []string      // allowed domains; nil allows any host (DisableAllowlist)
 	allowRedirects bool          // whether redirects are followed
+	allowHTTP      bool          // whether requests may use http, not only https
 	maxTotal       time.Duration // the longest a call may take in all
 	attemptTimeout time.Duration // the longest one attempt may take; each request gets requestMargin less
 	// secretDomains maps each secret variable to the domains it may be sent to (SecretDomainsSuffix);
@@ -58,6 +59,9 @@ type Config struct {
 	AllowedDomains []string
 	// AllowRedirects is whether redirects are followed (AllowRedirectsEnvVar; see checkRedirect).
 	AllowRedirects bool
+	// AllowHTTP is whether requests and redirects may use http; false allows only https
+	// (AllowHTTPEnvVar; see CheckTLS).
+	AllowHTTP bool
 	// AttemptTimeout is the longest one attempt may take (AttemptTimeoutEnvVar), at least
 	// MinAttemptTimeout.
 	AttemptTimeout time.Duration
@@ -80,6 +84,7 @@ func New(cfg Config, env settings.Env) *HTTPActivities {
 		lim:            newLimiter(cfg.RateLimitWindow),
 		domains:        cfg.AllowedDomains,
 		allowRedirects: cfg.AllowRedirects,
+		allowHTTP:      cfg.AllowHTTP,
 		maxTotal:       cfg.MaxDuration,
 		attemptTimeout: cfg.AttemptTimeout,
 		secretDomains:  cfg.SecretDomains,

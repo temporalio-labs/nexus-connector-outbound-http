@@ -206,9 +206,15 @@ func (a *HTTPActivities) tlsSetupFor(host string) string {
 	return ""
 }
 
-// CheckTLS reports an error if rawURL is http and its host has a TLS setup: the setup says the
-// host is reached over TLS, so a plain request to it is refused rather than sent unencrypted. The
-// request operation calls it before starting the activity, and Request before sending.
+// AllowHTTPEnvVar names the environment variable on the Outbound Connector that decides whether
+// requests may use http: true or false (any value strconv.ParseBool accepts). Unset or empty, only
+// https is allowed.
+const AllowHTTPEnvVar = "HTTP_CONNECTOR_ALLOW_HTTP"
+
+// CheckTLS reports an error if rawURL is http and either http isn't allowed (AllowHTTPEnvVar) or
+// its host has a TLS setup, which says the host is reached over TLS: the request is refused
+// rather than sent unencrypted. The request operation calls it before starting the activity,
+// Request before sending, and checkRedirect for every redirect.
 func (a *HTTPActivities) CheckTLS(rawURL string) error {
 	u, err := parseURL(rawURL)
 	if err != nil {
@@ -220,6 +226,9 @@ func (a *HTTPActivities) CheckTLS(rawURL string) error {
 func (a *HTTPActivities) checkTLSScheme(scheme, host string) error {
 	if scheme == "https" {
 		return nil
+	}
+	if !a.allowHTTP {
+		return fmt.Errorf("%q is an http URL, and the Outbound Connector allows only https unless %s is true", host, AllowHTTPEnvVar)
 	}
 	if name := a.tlsSetupFor(host); name != "" {
 		return fmt.Errorf("%q has a TLS setup (%s), so requests to it must use https", host, TLSEnvPrefix+name+TLSDomainsSuffix)

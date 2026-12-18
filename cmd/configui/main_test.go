@@ -184,6 +184,7 @@ func TestTest_SendsARequestWithPageValuesAndNeverReturnsSecrets(t *testing.T) {
 		Program: "outbound",
 		Values: map[string]string{
 			httpconnector.AllowedDomainsEnvVar:             "127.0.0.1",
+			httpconnector.AllowHTTPEnvVar:                  "true", // the test server is http
 			runner.TaskQueueEnvVar:                         "nexus-connector-outbound-http",
 			httpconnector.SecretEnvPrefix + "KEPT_DOMAINS": "127.0.0.1",
 			payments:           "typed_s3cret",
@@ -222,7 +223,7 @@ func TestTest_ConnectorProblems(t *testing.T) {
 		Values: map[string]string{
 			httpconnector.AllowedDomainsEnvVar: "example.com",
 			runner.TaskQueueEnvVar:             "nexus-connector-outbound-http",
-			payments:                           "sk",
+			payments:                           "sk_long_enough",
 			paymentsDomains:                    "api.payments.example, api.example.com",
 			"TEMPORAL_ADDRESS":                 "127.0.0.1:1",
 		},

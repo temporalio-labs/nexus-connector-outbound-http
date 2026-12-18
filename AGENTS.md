@@ -138,6 +138,7 @@ own task queue, or the same configuration if they are meant to share work.
    | `HTTP_CONNECTOR_RATE_LIMIT_MINUTES` | Optional. Whole minutes ≥ 1, default 5. Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS` | Optional. Whole seconds ≥ 10, default 60. One attempt's `StartToCloseTimeout`; each HTTP request times out 5s sooner. A caller's Nexus timeout must be more than this + 10s (what it has left on arrival must be at least that). Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_MAX_DURATION_MINUTES` | Optional. Whole minutes ≥ 1, default 1500 (25h). The longest a call retries, when the caller's timeout is longer or unset. Any other value makes the Outbound Connector exit at startup. |
+   | `HTTP_CONNECTOR_ALLOW_HTTP` | Optional. `true` or `false` (anything `strconv.ParseBool` takes), default `false`: only `https` URLs are allowed, and a request or redirect to an `http` URL fails, not retried, unsent. `true` allows `http`, secrets included. Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_ALLOW_REDIRECTS` | Optional. `true` or `false` (anything `strconv.ParseBool` takes), default `false`: no redirect is followed, even on the same host. Any other value makes the Outbound Connector exit at startup. |
    | `HTTP_CONNECTOR_ALLOWED_DOMAINS` | **Required.** Comma-separated domains, e.g. `example.com, api.github.com`; spaces ignored. Each allows itself and its subdomains; an entry starting with `!` (`Exclude`), such as `!internal.example.com`, excludes that host and its subdomains whatever the order, and must be a subdomain of a listed domain. `DISABLE ALLOWLIST` (`DisableAllowlist`, any case) as the whole value allows any host. Unset or empty, or an entry that isn't a bare domain of at least two labels (scheme, port, path, `*`, empty, a single label such as `com` or `localhost`, a partial IPv4 address such as `10.0`, `0.0.0.0`, or a label starting or ending with `-`), makes the Outbound Connector exit at startup, listing every bad entry. An IPv4 entry matches only that address. |
    | `LOG_LEVEL`, `LOG_FORMAT` | Optional. `debug`, `info` (default), `warn` or `error`; `text` (default) or `json`. Any other value makes the Outbound Connector exit at startup. The startup report stays plain text. |
@@ -196,7 +197,7 @@ The input as JSON:
 
 | Field | Default | Notes |
 |---|---|---|
-| `url` | required | Absolute `http` or `https`; a port, if given, 1 to 65535; an IP host not followed by a dot. |
+| `url` | required | Absolute `https`, or `http` if `HTTP_CONNECTOR_ALLOW_HTTP` is true; a port, if given, 1 to 65535; an IP host not followed by a dot. |
 | `method` | `GET` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, upper case. |
 | `headers`, `queryParams` | none | String maps. Query parameters are appended after the URL's own query, which is sent exactly as written (a name already there gets one more value). `HTTP_CONNECTOR_SECRET_<NAME>` in a value is replaced in place with the variable's value (see Rules). A `Host` or `Content-Length` header other than what is sent (the URL's host, the body's length), or any `Transfer-Encoding`, is refused (`checkFramingHeader`). |
 | `body` | none | A string; text only (UTF-8), so a JSON body is escaped inside it. Never searched for secret names. |
@@ -277,7 +278,8 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
   invalid value marked `(invalid: see below)`), the Temporal namespace, address and `payload codec`
   (`none: ...` unless `TEMPORAL_CODEC_ENDPOINT` is set; see Encryption), then what it will do: take
   Nexus requests on the task queue, plus a `Warning:` line for each setting that is allowed but
-  probably a mistake (a max duration shorter than one attempt, a secret under 8 characters). It is
+  probably a mistake (a max duration shorter than one attempt). A secret under 8 characters is a
+  problem that stops it. It is
   written before connecting to Temporal, even when it can't start. On any problem it then exits
   with one message, `The Outbound Connector can't start:`, listing all of them. The setup page's
   Test shows the allowlist and where each secret may be sent.
@@ -322,8 +324,8 @@ Temporal's own classification:
 
 | Failure | Retried | `statusCode` | `Type()` |
 |---|---|---|---|
-| Can't be made: bad URL, a caller timeout under one attempt + 10s, a host not in the allowed domains, an `http` URL to a host with a TLS setup, a secret whose `_DOMAINS` list doesn't hold the host, invalid header name or value, two header names differing only in case, a named secret variable unset or empty (or a `_DOMAINS` list named as one). A `Host`, `Content-Length` or `Transfer-Encoding` header that would be changed; an IP host followed by a dot. Caught at start: `BAD_REQUEST` handler error with this as its message and cause, no activity. | No (`NonRetryable`) | 0 | `InvalidRequest` |
-| A status resending won't change: 4xx not listed below, 501, 505, 511, an unfollowed 3xx (including https → http), any other non-2xx; a redirect to a host not in the allowed domains (message `redirected to "<host>", which is not on the Outbound Connector's list of allowed domains`, detail the 3xx with its `Location`); a redirect to a scheme other than http(s), to a URL with a user name or password, or to an `http` URL on a host with a TLS setup. | No (`NonRetryable`) | the status | `HTTPError`; `RedirectRefused` for the redirect sub-cases |
+| Can't be made: bad URL, a caller timeout under one attempt + 10s, a host not in the allowed domains, an `http` URL unless `HTTP_CONNECTOR_ALLOW_HTTP` is true or to a host with a TLS setup, a secret whose `_DOMAINS` list doesn't hold the host, invalid header name or value, two header names differing only in case, a named secret variable unset or empty (or a `_DOMAINS` list named as one). A `Host`, `Content-Length` or `Transfer-Encoding` header that would be changed; an IP host followed by a dot. Caught at start: `BAD_REQUEST` handler error with this as its message and cause, no activity. | No (`NonRetryable`) | 0 | `InvalidRequest` |
+| A status resending won't change: 4xx not listed below, 501, 505, 511, an unfollowed 3xx (including https → http), any other non-2xx; a redirect to a host not in the allowed domains (message `redirected to "<host>", which is not on the Outbound Connector's list of allowed domains`, detail the 3xx with its `Location`); a redirect to a scheme other than http(s), to a URL with a user name or password, or to an `http` URL on a host with a TLS setup (or on any host, unless `HTTP_CONNECTOR_ALLOW_HTTP` is true). | No (`NonRetryable`) | the status | `HTTPError`; `RedirectRefused` for the redirect sub-cases |
 | A body over 2 MiB, or a 2xx whose body isn't UTF-8 (message: the server received the request). | No (`NonRetryable`) | the status, no body | `ResponseUnusable` |
 | A TLS certificate that doesn't verify. | No (`NonRetryable`) | 0 | `RequestFailed` |
 | 408, 409, 420, 421, 423, 424, 425, other 5xx. | Backoff 5s×3 up to 5m (5s, 15s, 45s, 2m15s, 5m, …) | the status | `HTTPError` |

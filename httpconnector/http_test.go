@@ -60,6 +60,7 @@ func newWithWindow(window time.Duration) *HTTPActivities {
 		AttemptTimeout:  DefaultAttemptTimeout,
 		MaxDuration:     25 * time.Hour,
 		SecretDomains:   map[string][]string{},
+		AllowHTTP:       true, // the test servers are http
 	}, settings.OS())
 }
 

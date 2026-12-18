@@ -56,6 +56,7 @@ func TestEndToEnd(t *testing.T) {
 
 	// The httptest servers listen on 127.0.0.1, so only they are allowed.
 	t.Setenv(httpconnector.AllowedDomainsEnvVar, "127.0.0.1")
+	t.Setenv(httpconnector.AllowHTTPEnvVar, "true")
 	// Attempts of 10s, so requests of 5s, and callers need at least 10s + 10s margin.
 	t.Setenv(httpconnector.AttemptTimeoutEnvVar, "10")
 	// One secret may go to the httptest servers, the other only to a host they aren't.
@@ -361,6 +362,7 @@ func TestEndToEnd_EncryptedRequest(t *testing.T) {
 	defer cancel()
 	server := startDevServer(ctx, t)
 	t.Setenv(httpconnector.AllowedDomainsEnvVar, "127.0.0.1")
+	t.Setenv(httpconnector.AllowHTTPEnvVar, "true")
 
 	// The Outbound Connector's client options, loaded as it loads them, with the codec server set
 	// as it would be in its environment.
@@ -482,6 +484,7 @@ func TestEndToEnd_CallingForms(t *testing.T) {
 	server := startDevServer(ctx, t)
 
 	t.Setenv(httpconnector.AllowedDomainsEnvVar, "127.0.0.1")
+	t.Setenv(httpconnector.AllowHTTPEnvVar, "true")
 	t.Setenv(httpconnector.AttemptTimeoutEnvVar, "10")
 	connectorWorker := worker.New(server.Client(), connectorTaskQueue, worker.Options{})
 	registerConnector(t, connectorWorker)

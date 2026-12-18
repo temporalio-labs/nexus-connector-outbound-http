@@ -46,9 +46,9 @@ func TestDescribe_NoSecretValues(t *testing.T) {
 	require.Contains(t, a.Describe(), "Secret HTTP_CONNECTOR_SECRET_DESCRIBE may be sent to: api.payments.example")
 }
 
-// Warnings are settings that are allowed but probably mistakes: a maximum duration too short for
-// one attempt, and a secret so short that redacting it changes responses.
-func TestWarnings(t *testing.T) {
+// A maximum duration too short for one attempt is a warning; a secret so short that redacting it
+// changes responses is a problem, which stops the Outbound Connector.
+func TestWarningsAndProblems(t *testing.T) {
 	env := settings.Map{"HTTP_CONNECTOR_SECRET_SHORT": "1", "HTTP_CONNECTOR_SECRET_LONG": "sk_live_long_enough"}
 	a := New(Config{
 		AttemptTimeout:  10 * time.Minute,
@@ -59,9 +59,7 @@ func TestWarnings(t *testing.T) {
 	lines := a.Warnings(env)
 	require.Contains(t, lines, "HTTP_CONNECTOR_MAX_DURATION_MINUTES (1m0s) is shorter than one attempt "+
 		"(HTTP_CONNECTOR_ATTEMPT_TIMEOUT_SECONDS, 10m0s) plus 10s, so a call with no timeout of its own, or a longer one, can't finish even one attempt.")
-	require.Contains(t, lines, "HTTP_CONNECTOR_SECRET_SHORT is shorter than 8 characters. Every place it appears in a response "+
-		"is redacted, so text that merely holds it is changed too.")
-	for _, line := range lines {
-		require.NotContains(t, line, "SECRET_LONG is shorter")
-	}
+	require.Len(t, lines, 1)
+	require.EqualError(t, a.Problems(env), "HTTP_CONNECTOR_SECRET_SHORT is shorter than 8 characters. Every place a secret "+
+		"appears in a response is redacted, so text that merely holds a short one would be changed too")
 }
