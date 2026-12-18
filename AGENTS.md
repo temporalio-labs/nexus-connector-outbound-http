@@ -626,7 +626,7 @@ See [docs/testing.md](docs/testing.md) for how to run the test workflow and the 
   setup page's generic tests (local only, bad requests, the profile file, external variables).
 - `connector/` — `TestStartupLog` (the runner's startup log: settings as given, defaults marked,
   secrets hidden, `Warnings` included) and `TestOutboundConnector`, the SDK's built-in tests against
-  a local server, skipped until connectortest's dev server enables `activity.enableCallbacks`.
+  a local server.
 - `cmd/configui/` — the settings JSON (every variable in order, secrets only as set or not, external
   variables masked), the proxy variables refused, the Settings check matching the program's `Load` error line for
   line, a test request with a typed and a kept secret that never come back, the Temporal check
