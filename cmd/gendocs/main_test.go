@@ -17,5 +17,5 @@ func TestDocsUpToDate(t *testing.T) {
 	require.True(t, ok, "no %s line", settings.StartMarker)
 	current, _, ok := strings.Cut(rest, settings.EndMarker)
 	require.True(t, ok, "no %s line", settings.EndMarker)
-	require.Equal(t, settings.Markdown(programs...), current, "docs/setup.md is out of date: run make docs")
+	require.Equal(t, generated(), current, "docs/setup.md is out of date: run make docs")
 }

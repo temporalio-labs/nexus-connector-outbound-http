@@ -29,8 +29,9 @@ There is no workflow on the Outbound Connector's side. The Nexus operation valid
 |---|---|
 | `httpconnector/` | All connector logic: settings (`settings.go`), the Nexus operation and `Request` activity (`http.go`), building requests and filling in secrets (`request.go`), redaction, errors, the rate limiter, the allow list, secret domains, redirects and timeouts, each in its own file. |
 | `httpconnector/httpcaller/` | The calling plugin for callers' workers (`Plugin(endpoint)`, on `nexus-connector-shared/callplugin`), `Endpoint`, `Request`, `NewWorkflowClient` and `NewActivityClient` (the drop-in `*http.Client`). See [Calling it with the plugin](calling-with-plugin.md). |
-| `cmd/outbound/` | The Outbound Connector's process: `nexushost.Main(httpconnector.Connector{})`, which checks settings, connects to Temporal, waits for the payload codec, and runs a worker on `NEXUS_TASK_QUEUE`. |
-| `configui/` | The setup page (`make configui`); not part of the Outbound Connector. `configui/gendocs` writes `docs/setup.md`'s tables (`make docs`). |
+| `connector/` | The connector as the shared runner runs it: `OutboundProgram` (its settings and the setup page's test fields) and `Outbound`, whose methods the runner calls: `ConfigureConnector`, `WaitUntilExternalSystemIsReachable`, `RegisterNexusOperationHandlers`, `ReleaseResources`, and the setup page's `RunSetupPageTest`. |
+| `cmd/outbound/` | The Outbound Connector's process: `runner.RunOutboundConnector(connector.OutboundProgram)`, which checks settings, writes the startup log, connects to Temporal, checks the payload codec, and runs a worker on `NEXUS_TASK_QUEUE`. |
+| `cmd/configui/` | The setup page (`make configui`); not part of the Outbound Connector. `cmd/gendocs` writes `docs/setup.md`'s tables (`make docs`). |
 | `clients/` | The contract, `http.nexusrpc.yaml`, and the [typed clients](../clients/README.md) generated from it with [nexgen](https://github.com/temporalio/nexgen); the connector uses the Go one, `clients/go/httpapi`. Do not edit the generated code. |
 | `version/` | `Version`, the release version; the release workflows tag a release `v<Version>` (see [Releasing](../RELEASING.md)). |
 | `testcaller/` | Test only: `CallerWorkflow` (Nexus directly), `DemoWorkflow` (the three ways), their worker (`worker/`, with the calling plugin), a starter (`starter/`), and the end-to-end tests. |
@@ -41,7 +42,7 @@ At the top level, `endpoint-description.md` is the endpoint description shown in
 
 ## Path of a request
 
-1. **Registration.** `nexushost.Main` checks every setting, connects to Temporal, creates one `HTTPActivities` (which owns the rate-limit cache), and registers the `HTTPService` Nexus service and the `Request` activity on a worker on `NEXUS_TASK_QUEUE`.
+1. **Registration.** The runner checks every setting, connects to Temporal, has `ConfigureConnector` create one `HTTPActivities` (which owns the rate-limit cache), and registers the `HTTPService` Nexus service and the `Request` activity on a worker on `NEXUS_TASK_QUEUE`.
 
 2. **Decoding.** The generated `UnmarshalJSON` decodes the caller's `RequestInput`, rejecting anything the contract does not allow.
 

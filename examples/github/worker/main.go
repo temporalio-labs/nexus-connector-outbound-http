@@ -7,11 +7,11 @@ import (
 	"os"
 
 	"github.com/temporalio/nexus-connector-outbound-http/examples/github"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/nexushost"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner"
 )
 
 func main() {
-	if err := nexushost.Main(github.Connector{}); err != nil {
+	if err := runner.RunOutboundConnector(github.OutboundProgram); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

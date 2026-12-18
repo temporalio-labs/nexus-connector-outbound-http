@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/temporalio/nexus-connector-outbound-http/connector"
 	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/configui"
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/nexushost"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	ct "github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/test/configuitest"
 	nexuspb "go.temporal.io/api/nexus/v1"
@@ -39,7 +40,7 @@ var connectorClientMakers = []string{}
 // The page gets every variable in the settings list, in order, with what index.html reads, and
 // the values set now, but never a secret's value.
 func TestSettings_JSON(t *testing.T) {
-	h := configui.NewServer(pageTitle, ct.BaseEnv(t, settings.Map{
+	h := configui.NewServer(connector.SetupPageTitle, ct.BaseEnv(t, settings.Map{
 		httpconnector.AllowedDomainsEnvVar: "api.payments.example",
 		payments:                           "sk_live_never_sent",
 		paymentsDomains:                    "api.payments.example",
@@ -56,7 +57,7 @@ func TestSettings_JSON(t *testing.T) {
 
 	var page configui.Page
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
-	require.Equal(t, pageTitle, page.Title)
+	require.Equal(t, connector.SetupPageTitle, page.Title)
 	require.Len(t, page.Programs, 1)
 	p := page.Programs[0]
 	require.Equal(t, "outbound", p.ID)
@@ -70,7 +71,7 @@ func TestSettings_JSON(t *testing.T) {
 		}
 	}
 	var want []string
-	for _, v := range outbound.Variables() {
+	for _, v := range runner.OutboundSettings(connector.OutboundProgram).Variables() {
 		want = append(want, v.Name)
 	}
 	require.Equal(t, want, names, "every variable in the settings list, in its order")
@@ -105,7 +106,7 @@ func TestSettings_JSON(t *testing.T) {
 		"HTTP_PROXY":  {Set: true, From: "http_proxy", Value: "plain:****@proxy2.example:3128"},
 		"NO_PROXY":    {},
 	}, page.External)
-	network := p.Sections[len(p.Sections)-3] // nexushost's Logging and Temporal sections are last
+	network := p.Sections[len(p.Sections)-3] // the runner's Logging and Temporal sections are last
 	require.Equal(t, "Network", network.Title)
 	require.Equal(t, "Logging", p.Sections[len(p.Sections)-2].Title)
 	require.Equal(t, "Go's HTTP client and gRPC", network.Variables[0].External)
@@ -137,7 +138,7 @@ func TestSettings_JSON(t *testing.T) {
 
 // The Settings check reports exactly what the Outbound Connector would at startup, every problem at once.
 func TestTest_ReportsEverySettingsProblemAsStartupDoes(t *testing.T) {
-	programs := ct.WithTemporalTimeout(programs, time.Second)
+	programs := withTemporalTimeout(programs, time.Second)
 	values := map[string]string{
 		httpconnector.AllowedDomainsEnvVar:   "https://example.com",
 		httpconnector.RateLimitMinutesEnvVar: "0",
@@ -146,23 +147,23 @@ func TestTest_ReportsEverySettingsProblemAsStartupDoes(t *testing.T) {
 		"TEMPORAL_ADDRESS":                   "127.0.0.1:1",
 		"TEMPORAL_NAMESPACE":                 "connectors",
 	}
-	_, resp := ct.PostTest(t, configui.NewServer(pageTitle, ct.BaseEnv(t, nil), programs), configui.TestRequest{Program: "outbound", Values: values})
+	_, resp := ct.PostTest(t, configui.NewServer(connector.SetupPageTitle, ct.BaseEnv(t, nil), programs), configui.TestRequest{Program: "outbound", Values: values})
 	require.False(t, resp.OK)
 
-	_, startupErr := outbound.Load(settings.Map(values))
+	_, startupErr := runner.OutboundSettings(connector.OutboundProgram).Load(settings.Map(values))
 	require.Error(t, startupErr)
 	require.Equal(t, strings.Split(startupErr.Error(), "\n"), ct.CheckTitled(t, resp, "Settings").Problems)
 	require.Len(t, ct.CheckTitled(t, resp, "Settings").Problems, 5)
 	require.Contains(t, ct.CheckTitled(t, resp, "Settings").Problems, "set NEXUS_TASK_QUEUE: the task queue the Outbound Connector's Nexus endpoint targets",
 		"the task queue has no default")
 	require.Contains(t, ct.CheckTitled(t, resp, "Temporal").Problems[0], "Failed to connect to Temporal at 127.0.0.1:1")
-	require.Equal(t, "Fix the settings first.", ct.CheckTitled(t, resp, "Outbound Connector").Skipped)
+	require.Equal(t, "Fix the settings first.", ct.CheckTitled(t, resp, "Connector").Skipped)
 }
 
 // A secret typed on the page is used for the test request and never comes back; a kept one is
 // read where configui runs and never comes back either.
 func TestTest_SendsARequestWithPageValuesAndNeverReturnsSecrets(t *testing.T) {
-	programs := ct.WithTemporalTimeout(programs, time.Second)
+	programs := withTemporalTimeout(programs, time.Second)
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
@@ -178,12 +179,13 @@ func TestTest_SendsARequestWithPageValuesAndNeverReturnsSecrets(t *testing.T) {
 		httpconnector.SecretEnvPrefix + "GONE":         "gone_s3cret", // not on the page: unset for the test
 		httpconnector.AllowedDomainsEnvVar:             "example.com", // replaced by the page's value
 	})
-	h := configui.NewServer(pageTitle, base, programs)
+	h := configui.NewServer(connector.SetupPageTitle, base, programs)
 	req := configui.TestRequest{
 		Program: "outbound",
 		Values: map[string]string{
 			httpconnector.AllowedDomainsEnvVar:             "127.0.0.1",
-			nexushost.TaskQueueEnvVar:                      "nexus-connector-outbound-http",
+			httpconnector.AllowHTTPEnvVar:                  "true", // the test server is http
+			runner.TaskQueueEnvVar:                         "nexus-connector-outbound-http",
 			httpconnector.SecretEnvPrefix + "KEPT_DOMAINS": "127.0.0.1",
 			payments:           "typed_s3cret",
 			paymentsDomains:    "127.0.0.1",
@@ -196,12 +198,12 @@ func TestTest_SendsARequestWithPageValuesAndNeverReturnsSecrets(t *testing.T) {
 	require.Equal(t, "Bearer typed_s3cret", gotAuth, "the request used the page's secret")
 	require.NotContains(t, raw, "s3cret")
 
-	connector := ct.CheckTitled(t, resp, "Outbound Connector")
-	require.Empty(t, connector.Problems)
-	require.Contains(t, connector.Passed, "Secret "+httpconnector.SecretEnvPrefix+"KEPT may be sent to: 127.0.0.1")
-	require.Contains(t, connector.Passed, "Secret "+payments+" may be sent to: 127.0.0.1")
-	require.NotContains(t, strings.Join(connector.Passed, "\n"), "GONE")
-	last := connector.Passed[len(connector.Passed)-1]
+	conn := ct.CheckTitled(t, resp, "Connector")
+	require.Empty(t, conn.Problems)
+	require.Contains(t, conn.Passed, "Secret "+httpconnector.SecretEnvPrefix+"KEPT may be sent to: 127.0.0.1")
+	require.Contains(t, conn.Passed, "Secret "+payments+" may be sent to: 127.0.0.1")
+	require.NotContains(t, strings.Join(conn.Passed, "\n"), "GONE")
+	last := conn.Passed[len(conn.Passed)-1]
 	require.Contains(t, last, "GET "+srv.URL+"/check with "+payments+": 200 OK in ")
 	require.Contains(t, last, "Content-Type text/plain")
 
@@ -215,13 +217,13 @@ func TestTest_SendsARequestWithPageValuesAndNeverReturnsSecrets(t *testing.T) {
 // A request the Outbound Connector refuses shows its error, and a secret's domain the allowlist doesn't
 // allow is a problem.
 func TestTest_ConnectorProblems(t *testing.T) {
-	programs := ct.WithTemporalTimeout(programs, time.Second)
-	_, resp := ct.PostTest(t, configui.NewServer(pageTitle, ct.BaseEnv(t, nil), programs), configui.TestRequest{
+	programs := withTemporalTimeout(programs, time.Second)
+	_, resp := ct.PostTest(t, configui.NewServer(connector.SetupPageTitle, ct.BaseEnv(t, nil), programs), configui.TestRequest{
 		Program: "outbound",
 		Values: map[string]string{
 			httpconnector.AllowedDomainsEnvVar: "example.com",
-			nexushost.TaskQueueEnvVar:          "nexus-connector-outbound-http",
-			payments:                           "sk",
+			runner.TaskQueueEnvVar:             "nexus-connector-outbound-http",
+			payments:                           "sk_long_enough",
 			paymentsDomains:                    "api.payments.example, api.example.com",
 			"TEMPORAL_ADDRESS":                 "127.0.0.1:1",
 		},
@@ -232,7 +234,7 @@ func TestTest_ConnectorProblems(t *testing.T) {
 		paymentsDomains + ` lists "api.payments.example", which isn't within ` + httpconnector.AllowedDomainsEnvVar + ", so the Outbound Connector won't call it",
 		`GET https://not-allowed.test/: domain "not-allowed.test" is not on the Outbound Connector's list of allowed domains (` +
 			httpconnector.AllowedDomainsEnvVar + ")",
-	}, ct.CheckTitled(t, resp, "Outbound Connector").Problems)
+	}, ct.CheckTitled(t, resp, "Connector").Problems)
 }
 
 // Against a dev server: the namespace exists, and the Test reports a missing endpoint with the
@@ -245,7 +247,7 @@ func TestTest_Temporal(t *testing.T) {
 	if err != nil {
 		t.Skip("the temporal CLI is not on the PATH")
 	}
-	programs := ct.WithTemporalTimeout(programs, 10*time.Second)
+	programs := withTemporalTimeout(programs, 10*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	server, err := testsuite.StartDevServer(ctx, testsuite.DevServerOptions{
@@ -255,10 +257,10 @@ func TestTest_Temporal(t *testing.T) {
 	t.Cleanup(func() { _ = server.Stop() })
 
 	base := ct.BaseEnv(t, nil)
-	h := configui.NewServer(pageTitle, base, programs)
+	h := configui.NewServer(connector.SetupPageTitle, base, programs)
 	req := configui.TestRequest{Program: "outbound", Values: map[string]string{
 		httpconnector.AllowedDomainsEnvVar: "example.com",
-		nexushost.TaskQueueEnvVar:          "nexus-connector-outbound-http",
+		runner.TaskQueueEnvVar:             "nexus-connector-outbound-http",
 		"TEMPORAL_ADDRESS":                 server.FrontendHostPort(),
 		"TEMPORAL_NAMESPACE":               "connectors",
 		"TEMPORAL_CONFIG_FILE":             base["TEMPORAL_CONFIG_FILE"], // as the page sends every variable it shows
@@ -296,7 +298,7 @@ func TestTest_Temporal(t *testing.T) {
 // The proxy variables come from where configui runs, as Go's HTTP client reads them: the page
 // can't send them, HTTP_PROXY and its lower-case alias included.
 func TestTest_ExternalVariables(t *testing.T) {
-	h := configui.NewServer(pageTitle, ct.BaseEnv(t, nil), programs)
+	h := configui.NewServer(connector.SetupPageTitle, ct.BaseEnv(t, nil), programs)
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"} {
 		rec := ct.Post(t, h, `{"program":"outbound","values":{"`+name+`":"http://x"}}`)
 		require.Equal(t, http.StatusBadRequest, rec.Code, name)
@@ -304,7 +306,18 @@ func TestTest_ExternalVariables(t *testing.T) {
 	}
 }
 
-// The page's checks go through setup and httpconnector (Outbound.Load, New, Request), not a client of the page's own.
+// The page's checks go through the connector package and httpconnector, not a client of the page's own.
 func TestNoOwnClient(t *testing.T) {
 	ct.RequireNoOwnClient(t, ".", connectorClientMakers...)
+}
+
+// withTemporalTimeout is a copy of programs whose Temporal checks give up after d, for a test that
+// connects to an address nothing answers on.
+func withTemporalTimeout(programs []configui.Program, d time.Duration) []configui.Program {
+	out := make([]configui.Program, len(programs))
+	for i, p := range programs {
+		p.TemporalTimeout = d
+		out[i] = p
+	}
+	return out
 }

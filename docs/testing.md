@@ -91,6 +91,51 @@ temporal activity describe --namespace connectors --activity-id <activity ID fro
 
 `describe` shows the attempt number, the last failure with whether it is retryable and its HTTP response, and when the next attempt is scheduled.
 
+## Try the setup page
+
+The [setup page](setup.md#setup-page) checks the settings and the Temporal connection the way the
+Outbound Connector does, and sends one test `GET` through it. To try it against a local dev server,
+with GitHub's API as the site to call:
+
+1. Start Temporal, in a terminal of its own:
+
+   ```bash
+   temporal server start-dev \
+     --dynamic-config-value activity.enableCallbacks=true \
+     --dynamic-config-value nexusoperation.enableStandalone=true \
+     --namespace connectors \
+     --namespace http-testcaller
+   ```
+
+2. In another terminal, create the endpoint (the Test checks that one targets `connectors` and
+   `nexus-connector-outbound-http`), set the three required settings, and run the page:
+
+   ```bash
+   temporal operator nexus endpoint create \
+     --name http-endpoint \
+     --target-namespace connectors \
+     --target-task-queue nexus-connector-outbound-http \
+     --description-file ./endpoint-description.md
+   export TEMPORAL_NAMESPACE=connectors
+   export NEXUS_TASK_QUEUE=nexus-connector-outbound-http
+   export HTTP_CONNECTOR_ALLOWED_DOMAINS="api.github.com"
+   make configui
+   ```
+
+   If the endpoint already exists, the first command says so, and the rest still run.
+
+3. Open <http://localhost:8090>, put
+   `https://api.github.com/repos/temporalio/temporal/releases/latest` in **Test request URL**, and
+   choose **Test**. It sends the request for real, and shows the status (`200 OK`), the time it
+   took, and the response's size.
+
+To see a check fail, test a URL on a host that isn't allowed, such as `https://example.com/`, or
+delete the endpoint and test again. To try a secret, also set `HTTP_CONNECTOR_SECRET_GITHUB` to a
+GitHub token and `HTTP_CONNECTOR_SECRET_GITHUB_DOMAINS=api.github.com` before `make configui`, and
+choose it in **Send a secret**.
+
+Ctrl-C stops the page. The dev server keeps running in its own terminal; Ctrl-C there stops it too.
+
 ## Run it encrypted
 
 To run the same test workflow with every payload encrypted, see

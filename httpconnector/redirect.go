@@ -58,6 +58,9 @@ func (a *HTTPActivities) checkRedirect(secretHeaders map[string][]string) func(*
 		if host := normalHost(req.URL.Hostname()); !a.allowedHost(host) {
 			return &redirectNotAllowedError{host: host}
 		}
+		if err := a.checkTLSScheme(req.URL.Scheme, normalHost(req.URL.Hostname())); err != nil {
+			return &redirectRefusedError{reason: "redirected to " + err.Error()}
+		}
 		req.Header.Del("Referer")
 		left := leftSite(req, via)
 		host := normalHost(req.URL.Hostname())

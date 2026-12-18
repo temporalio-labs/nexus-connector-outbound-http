@@ -7,57 +7,39 @@ import (
 	"strings"
 	"time"
 
-	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/connector"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 )
 
-// Connector is the HTTP connector, for a host such as nexushost to run:
-//
-//	nexushost.Main(httpconnector.Connector{})
-//
-// Its settings are the variables below. The host adds its own: the task queue and the Temporal
-// connection.
-type Connector struct{}
-
-var _ connector.Connector = Connector{}
-
-// Command is how to run the Outbound Connector.
-func (Connector) Command() string { return "go run ./cmd/outbound" }
-
-// Settings is every environment variable the HTTP connector reads, in the order the setup page and
-// docs/setup.md show them.
-func (Connector) Settings() connector.Settings {
-	return connector.Settings{
-		Sections: []*settings.Section{
-			{Title: "Allowed hosts", Variables: []*settings.Variable{allowedDomainsSetting.Variable}},
-			{Title: "Secrets", Families: []*settings.Family{secretsFamily.Family}},
-			{Title: "Requests", Variables: []*settings.Variable{
-				allowRedirectsSetting.Variable, attemptTimeoutSetting.Variable, rateLimitSetting.Variable,
-				maxDurationSetting.Variable,
-			}},
-			networkSection,
-		},
-		TemporalDocs: "See [Connecting to Temporal Cloud or another server](#connecting-to-temporal-cloud-or-another-server).",
-	}
+// Sections are every environment variable the HTTP connector reads, in the order the setup page,
+// the startup log and docs/setup.md show them. The runner adds its own: the task queue, logging
+// and Temporal.
+var Sections = []*settings.Section{
+	{Title: "Allowed hosts", Variables: []*settings.Variable{allowedDomainsSetting.Variable}},
+	{Title: "Secrets", Families: []*settings.Family{secretsFamily.Family}},
+	{Title: "TLS", Families: []*settings.Family{tlsFamily.Family}},
+	{Title: "Requests", Variables: []*settings.Variable{
+		allowHTTPSetting.Variable, allowRedirectsSetting.Variable, attemptTimeoutSetting.Variable, rateLimitSetting.Variable,
+		maxDurationSetting.Variable,
+	}},
+	networkSection,
 }
 
-// New is the connector configured from vals, which the host loaded with Settings: an
-// HTTPActivities with an empty rate-limit cache, reading secrets from env when a request names one.
-func (Connector) New(vals *settings.Values, env settings.Env) (connector.Instance, error) {
-	return New(ConfigFrom(vals), env), nil
-}
+// TemporalDocs is Markdown added to TEMPORAL_ADDRESS's help in docs/setup.md.
+const TemporalDocs = "See [Connecting to Temporal Cloud or another server](#connecting-to-temporal-cloud-or-another-server)."
 
-// ConfigFrom is the HTTP connector's configuration in vals, which a host loaded with Connector's
-// settings (such as nexushost.Program(Connector{}).Load). A library caller that registers or calls
-// the connector its own way passes it to New.
+// ConfigFrom is the HTTP connector's configuration in vals, which the runner loaded with Sections
+// (see connector.ConfigureConnector). A library caller that registers or calls the connector its
+// own way passes it to New.
 func ConfigFrom(vals *settings.Values) Config {
 	return Config{
 		AllowedDomains:  allowedDomainsSetting.From(vals),
 		AllowRedirects:  allowRedirectsSetting.From(vals),
+		AllowHTTP:       allowHTTPSetting.From(vals),
 		AttemptTimeout:  attemptTimeoutSetting.From(vals),
 		RateLimitWindow: rateLimitSetting.From(vals),
 		MaxDuration:     maxDurationSetting.From(vals),
 		SecretDomains:   secretsFamily.From(vals),
+		TLS:             tlsFamily.From(vals),
 	}
 }
 
@@ -111,6 +93,16 @@ var secretsFamily = settings.DefineFamily(settings.Family{
 	Docs:    "See [Usage — API keys and secrets](usage.md#api-keys-and-secrets).",
 }, func(env settings.Env) (map[string][]string, error) {
 	return ReadSecretDomains(env.Environ())
+})
+
+var allowHTTPSetting = settings.Define(settings.Variable{
+	Name:    AllowHTTPEnvVar,
+	Default: "false",
+	Help: "`true` to allow requests and redirects to `http` URLs, which are sent unencrypted, secrets included. " +
+		"`false` allows only `https`: a request to an `http` URL fails, not retried, without being sent. " +
+		"Takes any value Go's `strconv.ParseBool` does.",
+}, func(v string) (bool, error) {
+	return settings.Bool(AllowHTTPEnvVar)(strings.TrimSpace(v))
 })
 
 var allowRedirectsSetting = settings.Define(settings.Variable{
