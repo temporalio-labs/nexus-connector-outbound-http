@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
+	"github.com/temporalio/nexus-connector-outbound-http/config"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 	nexuspb "go.temporal.io/api/nexus/v1"
@@ -105,12 +105,12 @@ func TestEndToEnd(t *testing.T) {
 
 	// The typed connector, loaded as the worker loads it, calling the fake instead of GitHub.
 	t.Setenv(runner.TaskQueueEnvVar, taskQueue)
-	t.Setenv(httpconnector.AllowedDomainsEnvVar, "127.0.0.1")
-	t.Setenv(httpconnector.AllowHTTPEnvVar, "true")
-	t.Setenv(httpconnector.AttemptTimeoutEnvVar, "10")
-	vals, err := runner.OutboundSettings(OutboundProgram).Load(settings.OS())
+	t.Setenv(config.AllowedDomainsEnvVar, "127.0.0.1")
+	t.Setenv(config.AllowHTTPEnvVar, "true")
+	t.Setenv(config.AttemptTimeoutEnvVar, "10")
+	vals, err := runner.OutboundSettings(Connector).Load(settings.OS())
 	require.NoError(t, err)
-	inst := OutboundProgram.NewConnector().(*Activities)
+	inst := Connector.NewConnector().(*Activities)
 	require.NoError(t, inst.ConfigureConnector(vals, settings.OS()))
 	inst.baseURL = api.URL
 	w := worker.New(c, taskQueue, worker.Options{})

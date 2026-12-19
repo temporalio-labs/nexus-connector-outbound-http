@@ -11,8 +11,8 @@ it instead, with an operation such as `getLatestRelease(owner, repo) → release
 - It can change the default error handling, for an API whose status codes don't say what the
   connector assumes.
 
-A typed connector is its own worker with its own Nexus service, using the connector's Go package,
-`httpconnector`, in-process. [examples/github](../examples/github/github.go) is a complete one for
+A typed connector is its own worker with its own Nexus service, using the connector's Go packages,
+`config` and `httpclient/outbound`, in-process. [examples/github](../examples/github/github.go) is a complete one for
 GitHub's REST API, getting a repository's latest release, with an end-to-end test against a local
 fake of it (`go test ./examples/github`, which needs the `temporal` CLI). This page walks through it.
 
@@ -24,25 +24,25 @@ fake of it (`go test ./examples/github`, which needs the `temporal` CLI). This p
    [typed clients](../clients/README.md) are generated from its own.
 
 2. **Make it a connector**, so it has all the connector's settings and runs as the connector does
-   ([github.go](../examples/github/github.go)): an `OutboundProgram` with the HTTP connector's
-   `Sections`, whose connector embeds the `*httpconnector.HTTPActivities` that holds the rate-limit
+   ([github.go](../examples/github/github.go)): a `runner.OutboundProgram` with the HTTP connector's
+   `config.Sections`, whose connector embeds the `*outbound.Activities` that holds the rate-limit
    cache and builds it in `ConfigureConnector`:
 
    ```go
-   var OutboundProgram = runner.OutboundProgram{
-       Program:      runner.Program{Settings: httpconnector.Sections, VerifyConfigurationValues: connector.VerifyConfigurationValues},
+   var Connector = runner.OutboundProgram{
+       Program:      runner.Program{Settings: config.Sections, VerifyConfigurationValues: outbound.VerifyConfigurationValues},
        NewConnector: func() runner.OutboundConnector { return &Activities{baseURL: apiURL} },
        EndpointName: "github-endpoint",
    }
 
    func (a *Activities) ConfigureConnector(vals *settings.Values, env settings.Env) error {
-       a.HTTPActivities = httpconnector.New(httpconnector.ConfigFrom(vals), env)
+       a.Activities = outbound.New(config.ConfigFrom(vals), env)
        a.useToken = settings.Get(env, tokenVar) != ""
        return nil
    }
    ```
 
-   [worker/main.go](../examples/github/worker/main.go) runs it: `runner.RunOutboundConnector(github.OutboundProgram)`.
+   [worker/main.go](../examples/github/worker/main.go) runs it: `runner.RunOutboundConnector(github.Connector)`.
 
 3. **Register the operation.** Its `RegisterNexusOperationHandlers` serves your service in place of
    `HTTPService`. Its operation starts an activity, as the connector's own does: `ScheduleToClose`

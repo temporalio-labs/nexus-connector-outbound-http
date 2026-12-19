@@ -1,0 +1,54 @@
+package outbound
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/temporalio/nexus-connector-outbound-http/clients/go/httpapi"
+	"github.com/temporalio/nexus-connector-outbound-http/config"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/connectortest"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
+)
+
+// The built-in tests, against a local HTTP server: /ok answers 200, anything else 400, which the
+// connector doesn't retry.
+func TestOutboundConnector(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ok" {
+			http.Error(w, "no such thing", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "hello")
+	}))
+	t.Cleanup(server.Close)
+
+	connectortest.TestOutboundConnector(t, connectortest.OutboundTest{
+		Program: Connector,
+		Environment: func(*testing.T) settings.Map {
+			return settings.Map{config.AllowedDomainsEnvVar: "127.0.0.1", config.AttemptTimeoutEnvVar: "10", config.AllowHTTPEnvVar: "true"}
+		},
+		Calls: []connectortest.OperationCall{{
+			Service:   httpapi.HTTPService.ServiceName,
+			Operation: httpapi.HTTPService.Request.Name(),
+			Input:     httpapi.RequestInput{URL: server.URL + "/ok"},
+			CheckOutput: func(t *testing.T, output json.RawMessage) {
+				var out httpapi.RequestOutput
+				require.NoError(t, json.Unmarshal(output, &out))
+				require.EqualValues(t, http.StatusOK, out.StatusCode)
+				require.Equal(t, "hello", out.Body)
+			},
+		}},
+		// A 400 fails the call, not retried, with the response as the error's detail.
+		FailingCall: &connectortest.OperationCall{
+			Service:   httpapi.HTTPService.ServiceName,
+			Operation: httpapi.HTTPService.Request.Name(),
+			Input:     httpapi.RequestInput{URL: server.URL + "/missing"},
+		},
+		SetupPageTestFields: map[string]string{"url": server.URL + "/ok"},
+	})
+}
