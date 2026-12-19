@@ -22,7 +22,7 @@ generate: $(NEXGEN)
 	$(NEXGEN) java clients/http.nexusrpc.yaml --output clients/java/io/temporal/connectors/http --package-name io.temporal.connectors.http
 	$(NEXGEN) dotnet clients/http.nexusrpc.yaml --output clients/dotnet --namespace Temporalio.Connectors.Http
 
-# Regenerates docs/setup.md's tables of environment variables from httpconnector/settings.go and the runner.
+# Regenerates docs/setup.md's tables of environment variables from config/settings.go and the runner.
 docs:
 	go run ./cmd/gendocs --file docs/setup.md
 

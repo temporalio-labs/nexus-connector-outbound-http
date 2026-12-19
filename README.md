@@ -96,7 +96,7 @@ call: it works for any API, but every caller has to know that API's HTTP details
 nicest experience. From Go there is also a drop-in `*http.Client`, so a vendor SDK can use the
 connector unchanged.
 
-**Build a typed connector on it.** The connector is also a Go library (`httpconnector`). A typed
+**Build a typed connector on it.** The connector is also a Go library (`httpclient/outbound`). A typed
 connector for one API built on it keeps all of its handling (retries, rate limiting, timeouts,
 secrets, the allowlist) and gives callers a typed operation instead, such as
 `getLatestRelease(owner, repo) → release` for GitHub's API. Callers never see a URL or a key, and it
@@ -108,7 +108,7 @@ changing the default error handling.
 ┌──────────────────────┐    Nexus     ┌──────────────────────────────────────┐
 │ your workflow        │────────────▶ │ GitHubService.getLatestRelease       │
 │  getLatestRelease    │              │   activity: builds the request,      │
-│  → release           │ ◀─────────── │   httpconnector.Request ──▶ GitHub   │
+│  → release           │ ◀─────────── │   outbound.Request ──▶ GitHub        │
 └──────────────────────┘              └──────────────────────────────────────┘
 ```
 

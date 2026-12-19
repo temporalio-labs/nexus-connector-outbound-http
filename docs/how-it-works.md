@@ -27,22 +27,23 @@ There is no workflow on the Outbound Connector's side. The Nexus operation valid
 
 | Package | Contents |
 |---|---|
-| `httpconnector/` | All connector logic: settings (`settings.go`), the Nexus operation and `Request` activity (`http.go`), building requests and filling in secrets (`request.go`), redaction, errors, the rate limiter, the allow list, secret domains, redirects and timeouts, each in its own file. |
-| `httpconnector/httpcaller/` | The calling plugin for callers' workers (`Plugin(endpoint)`, on `nexus-connector-shared/callplugin`), `Endpoint`, `Request`, `NewWorkflowClient` and `NewActivityClient` (the drop-in `*http.Client`). See [Calling it with the plugin](calling-with-plugin.md). |
-| `connector/` | The connector as the shared runner runs it: `OutboundProgram` (its settings and the setup page's test fields) and `Outbound`, whose methods the runner calls: `ConfigureConnector`, `WaitUntilExternalSystemIsReachable`, `RegisterNexusOperationHandlers`, `ReleaseResources`, and the setup page's `RunSetupPageTest`. |
-| `cmd/outbound/` | The Outbound Connector's process: `runner.RunOutboundConnector(connector.OutboundProgram)`, which checks settings, writes the startup log, connects to Temporal, checks the payload codec, and runs a worker on `NEXUS_TASK_QUEUE`. |
+| `config/` | Every environment variable the connector reads (`settings.go`, `names.go`), with the parsing of its domain lists, secrets and TLS setups, and `Config`. |
+| `httpclient/` | The request code: `Send` makes one request; building it and filling in secrets (`request.go`), redaction, errors, the rate limiter, the allow list, secret domains, redirects, TLS and timeouts, each in its own file. |
+| `httpclient/outbound/` | The Outbound Connector: the Nexus operation and the `Request` activity (`outbound.go`), the steps the shared runner takes to run it (`runnersteps.go`: `Connector`, its settings and the setup page's test fields, and the methods `ConfigureConnector`, `WaitUntilExternalSystemIsReachable`, `RegisterNexusOperationHandlers`, `ReleaseResources`), and the setup page's `RunSetupPageTest` (`setuppage.go`). |
+| `httpclient/outbound/httpcaller/` | The calling plugin for callers' workers (`Plugin(endpoint)`, on `nexus-connector-shared/callplugin`), `Endpoint`, `Request`, `NewWorkflowClient` and `NewActivityClient` (the drop-in `*http.Client`). See [Calling it with the plugin](calling-with-plugin.md). |
+| `cmd/outbound/` | The Outbound Connector's process: `runner.RunOutboundConnector(outbound.Connector)`, which checks settings, writes the startup log, connects to Temporal, checks the payload codec, and runs a worker on `NEXUS_TASK_QUEUE`. |
 | `cmd/configui/` | The setup page (`make configui`); not part of the Outbound Connector. `cmd/gendocs` writes `docs/setup.md`'s tables (`make docs`). |
 | `clients/` | The contract, `http.nexusrpc.yaml`, and the [typed clients](../clients/README.md) generated from it with [nexgen](https://github.com/temporalio/nexgen); the connector uses the Go one, `clients/go/httpapi`. Do not edit the generated code. |
 | `version/` | `Version`, the release version; the release workflows tag a release `v<Version>` (see [Releasing](../RELEASING.md)). |
-| `testcaller/` | Test only: `CallerWorkflow` (Nexus directly), `DemoWorkflow` (the three ways), their worker (`worker/`, with the calling plugin), a starter (`starter/`), and the end-to-end tests. |
-| `examples/github/` | A typed connector for one API: the `GitHubService` Nexus service over `httpconnector`, calling GitHub's REST API, its worker and end-to-end test. See [Typed connector](typed-connector.md). |
+| `test/nexuscaller/` | Test only: `CallerWorkflow` (Nexus directly), `DemoWorkflow` (the three ways), their worker (`worker/`, with the calling plugin), a starter (`starter/`), and the end-to-end tests. |
+| `examples/github/` | A typed connector for one API: the `GitHubService` Nexus service over `httpclient/outbound`, calling GitHub's REST API, its worker and end-to-end test. See [Typed connector](typed-connector.md). |
 | `nexus-connector-shared/` | Code every Go connector shares: settings, the Temporal client, [encryption](encryption.md), startup, logging, the setup page and more. See its [README](../nexus-connector-shared/README.md). |
 
 At the top level, `endpoint-description.md` is the endpoint description shown in the Temporal UI.
 
 ## Path of a request
 
-1. **Registration.** The runner checks every setting, connects to Temporal, has `ConfigureConnector` create one `HTTPActivities` (which owns the rate-limit cache), and registers the `HTTPService` Nexus service and the `Request` activity on a worker on `NEXUS_TASK_QUEUE`.
+1. **Registration.** The runner checks every setting, connects to Temporal, has `ConfigureConnector` create one `outbound.Activities` (whose `httpclient.Client` owns the rate-limit cache), and registers the `HTTPService` Nexus service and the `Request` activity on a worker on `NEXUS_TASK_QUEUE`.
 
 2. **Decoding.** The generated `UnmarshalJSON` decodes the caller's `RequestInput`, rejecting anything the contract does not allow.
 

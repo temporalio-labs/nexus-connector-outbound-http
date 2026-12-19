@@ -1,6 +1,6 @@
 // Package github is an example typed connector, built on the HTTP connector for one API: a
 // GitHubService Nexus service whose getLatestRelease operation calls GitHub's REST API through
-// httpconnector. Its callers send a repository and get its latest release; they never see a URL
+// httpclient/outbound. Its callers send a repository and get its latest release; they never see a URL
 // or a token.
 //
 // This file is what callers use. A real typed connector would generate it from a contract, as

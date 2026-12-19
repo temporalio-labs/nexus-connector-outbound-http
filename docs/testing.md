@@ -2,11 +2,11 @@
 
 Running the test workflow end to end, and running the test suites.
 
-**This is a good place to get sample code.** [`testcaller/workflow.go`](../testcaller/workflow.go)
+**This is a good place to get sample code.** [`test/nexuscaller/workflow.go`](../test/nexuscaller/workflow.go)
 calls the Outbound Connector every way a Go workflow can: `CallerWorkflow` through Nexus directly,
 and `DemoWorkflow` with the calling plugin (`httpcaller.Request`), the drop-in `http.Client`
-(`httpcaller.NewWorkflowClient` in workflow code; `httpcaller.NewActivityClient` in activities) and Nexus directly. [`testcaller/worker`](../testcaller/worker/main.go) shows a
-worker with the calling plugin, and [`testcaller/e2e_test.go`](../testcaller/e2e_test.go) also calls
+(`httpcaller.NewWorkflowClient` in workflow code; `httpcaller.NewActivityClient` in activities) and Nexus directly. [`test/nexuscaller/worker`](../test/nexuscaller/worker/main.go) shows a
+worker with the calling plugin, and [`test/nexuscaller/e2e_test.go`](../test/nexuscaller/e2e_test.go) also calls
 the drop-in client from activities.
 
 ## Test workflow
@@ -18,13 +18,13 @@ The test workflows run in the `http-testcaller` namespace and call the Outbound 
 In a new terminal:
 
 ```bash
-go run ./testcaller/worker
+go run ./test/nexuscaller/worker
 ```
 
 ### 2. Make a request
 
 ```bash
-go run ./testcaller/starter
+go run ./test/nexuscaller/starter
 ```
 
 This starts `CallerWorkflow` with a GET to GitHub's latest Temporal release,
@@ -51,9 +51,9 @@ Starter flags choose a different request:
 | `-demo` | `false` | Run `DemoWorkflow` instead: GET `-url` three ways and print what each got. |
 
 ```bash
-go run ./testcaller/starter -demo   # the calling plugin, the drop-in http.Client, Nexus directly
+go run ./test/nexuscaller/starter -demo   # the calling plugin, the drop-in http.Client, Nexus directly
 # A POST, to an API you have allowed; api.example.com only stands in for it.
-go run ./testcaller/starter -url https://api.example.com/items -method POST -body '{"name":"widget"}'
+go run ./test/nexuscaller/starter -url https://api.example.com/items -method POST -body '{"name":"widget"}'
 ```
 
 You can also start the workflow directly from the CLI. Its inputs are a `RequestInput` as JSON and the Nexus operation timeout in nanoseconds (0 for none):
@@ -74,8 +74,8 @@ temporal workflow result --namespace http-testcaller --workflow-id my-request
 
 | Command | What happens |
 |---|---|
-| `go run ./testcaller/starter -url https://api.github.com/repos/temporalio/no-such-repo/releases/latest` | Fails at once, not retried, with status 404. |
-| `go run ./testcaller/starter -url ftp://example.com` | Fails at once, not retried, with status 0: a `BAD_REQUEST` handler error. No activity is started. |
+| `go run ./test/nexuscaller/starter -url https://api.github.com/repos/temporalio/no-such-repo/releases/latest` | Fails at once, not retried, with status 404. |
+| `go run ./test/nexuscaller/starter -url ftp://example.com` | Fails at once, not retried, with status 0: a `BAD_REQUEST` handler error. No activity is started. |
 
 Retried failures need a server that answers `503` or `429` on demand, so the [test
 suites](#test-suites) cover them against local servers: a `503` retried with backoff until shortly
@@ -147,7 +147,7 @@ To run the same test workflow with every payload encrypted, see
 make test                                                    # all tests with the race detector
 go test -short ./...                                         # unit tests only: skips every test that starts a dev server
 make ci                                                      # vet, workflowcheck, lint, and tests (as CI does)
-go test ./httpconnector -run TestRequest_429CachesKey -v # single test
+go test ./httpclient -run TestRequest_429CachesKey -v # single test
 ```
 
 The integration tests start a dev server with the `temporal` CLI and use local `httptest` servers in place of real APIs. They need `temporal` on your `PATH` and are skipped without it, or with `-short`.

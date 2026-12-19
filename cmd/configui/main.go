@@ -11,16 +11,17 @@ import (
 	"log"
 	"os"
 
-	"github.com/temporalio/nexus-connector-outbound-http/connector"
+	"github.com/temporalio/nexus-connector-outbound-http/config"
+	"github.com/temporalio/nexus-connector-outbound-http/httpclient/outbound"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/configui"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner/setuppage"
 )
 
 // programs are the setup page's programs: the Outbound Connector only.
-var programs = setuppage.Programs(&connector.OutboundProgram, nil, "./endpoint-description.md")
+var programs = setuppage.Programs(&outbound.Connector, nil, "./endpoint-description.md")
 
 func main() {
-	if err := configui.Run(connector.SetupPageTitle, os.Args[1:], programs); err != nil {
+	if err := configui.Run(config.SetupPageTitle, os.Args[1:], programs); err != nil {
 		log.Fatal(err)
 	}
 }

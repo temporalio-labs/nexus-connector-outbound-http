@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	if err := runner.RunOutboundConnector(github.OutboundProgram); err != nil {
+	if err := runner.RunOutboundConnector(github.Connector); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
