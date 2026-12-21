@@ -45,15 +45,19 @@ is sent again**, a `POST` included.
 This means building your own copy of the connector from source, and adding the file again when
 you upgrade. Prefer a codec server unless your codec exists only as Go code.
 
-To skip the codec server, build the Outbound Connector with your codec. Add a file to the `codec`
-package, such as `nexus-connector-shared/codec/mycodec.go`:
+Add one file to the `config` folder, such as `config/payloadcodec.go`. The Outbound Connector and
+the setup page are built with that folder, so both use the codec. Never add it to
+`nexus-connector-shared/`, which is replaced on every update:
 
 ```go
-package codec
+package config
 
-import "example.com/yourcompany/temporalcodec"
+import (
+	"example.com/yourcompany/temporalcodec"
+	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/codec"
+)
 
-func init() { PayloadCodecs = append(PayloadCodecs, temporalcodec.New()) }
+func init() { codec.PayloadCodecs = append(codec.PayloadCodecs, temporalcodec.New()) }
 ```
 
 then build as usual (`go build -o bin/ ./cmd/outbound`).

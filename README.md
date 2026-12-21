@@ -5,7 +5,6 @@
 </picture>
 </p>
 
-
 # Outbound HTTP Connector
 
 > [!WARNING]
@@ -48,13 +47,14 @@ request, retries it when retrying can help, and returns the response or the fina
 It handles the things every HTTP integration needs and each team tends to write again:
 
 - **Deciding what to retry.** A 503 or a network error is retried with backoff; a 404 is not.
-- **Backing off from rate limits.** After a 429, it holds back requests to that endpoint for a
-  while, instead of each caller hammering it.
+- **Backing off from rate limits.** After a 429, each connector process holds back requests to
+  that endpoint for a while, instead of each caller hammering it.
 - **Timeouts.** Retries stop just before the caller's own deadline, so the caller gets the real last
   error rather than a bare timeout.
 - **Keeping API keys out of workflow history.** A request names a key; the connector fills it in at
   send time and redacts it from responses.
-- **Limiting where requests can go.** You list the hosts it may call.
+- **Limiting where requests can go.** You list the hosts it may call, and it uses only https
+  unless you allow http.
 - **Private CAs and client certificates.** Internal APIs with their own certificate authority, or
   that require a client certificate (mTLS), are set up per host.
 
@@ -71,7 +71,7 @@ Use it when:
 
 **Why not write an activity that makes HTTP calls myself?** You can, and for a single call that is
 often enough. The Outbound Connector is that activity, written once with the details that are easy
-to get wrong: which statuses to retry, honoring 429s across every caller, stopping retries before
+to get wrong: which statuses to retry, honoring 429s across callers, stopping retries before
 the caller's deadline, and keeping keys out of history and logs. Running it behind a Nexus endpoint
 adds what an activity in your own worker can't: other teams, namespaces and languages call the same
 connector, the API keys live only on the connector, and access is granted per endpoint. The
