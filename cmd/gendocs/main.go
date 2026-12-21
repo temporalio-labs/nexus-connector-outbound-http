@@ -1,7 +1,9 @@
-// Command gendocs writes the tables of environment variables in docs/setup.md, between the
-// settings.StartMarker and settings.EndMarker lines, from the program's settings. Run it from the
-// repository root, through `make docs`, after changing a variable; a test fails while
-// docs/setup.md is out of date.
+// Command gendocs updates the settings reference in docs/setup.md: a table of every environment
+// variable the Outbound Connector reads, with its default and help, built from the same
+// declarations the program uses. Run `make docs` after adding or changing a variable; a test fails
+// while the docs are out of date.
+//
+// It replaces only the text between the settings markers in docs/setup.md.
 package main
 
 import (
@@ -9,8 +11,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/temporalio/nexus-connector-outbound-http/connector"
-	"github.com/temporalio/nexus-connector-outbound-http/httpconnector"
+	"github.com/temporalio/nexus-connector-outbound-http/config"
+	"github.com/temporalio/nexus-connector-outbound-http/httpclient/outbound"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/runner"
 	"github.com/temporalio/nexus-connector-outbound-http/nexus-connector-shared/settings"
 )
@@ -34,11 +36,11 @@ func main() {
 // generated is the tables: the Outbound Connector's variables, with TEMPORAL_ADDRESS linking to
 // the section on connecting to Temporal Cloud.
 func generated() string {
-	p := runner.OutboundSettings(connector.OutboundProgram)
+	p := runner.OutboundSettings(outbound.Connector)
 	for _, s := range p.Sections {
 		for _, v := range s.Variables {
 			if v.Name == "TEMPORAL_ADDRESS" {
-				v.Docs = httpconnector.TemporalDocs
+				v.Docs = config.TemporalDocs
 			}
 		}
 	}

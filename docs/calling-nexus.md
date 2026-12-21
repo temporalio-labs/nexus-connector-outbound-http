@@ -13,7 +13,7 @@ query parameter value, never the key.
 
 ## Go
 
-Use the generated types in [`clients/go/httpapi`](../clients/go/httpapi/httpapi.go). [`testcaller/workflow.go`](../testcaller/workflow.go)'s
+Use the generated types in [`clients/go/httpapi`](../clients/go/httpapi/httpapi.go). [`test/nexuscaller/workflow.go`](../test/nexuscaller/workflow.go)'s
 `CallerWorkflow` is a complete working example.
 
 ```go

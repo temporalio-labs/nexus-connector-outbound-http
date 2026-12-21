@@ -12,7 +12,7 @@ call, and adds the drop-in `http.Client`. From other languages, see
 ## Add the plugin
 
 ```go
-import "github.com/temporalio/nexus-connector-outbound-http/httpconnector/httpcaller"
+import "github.com/temporalio/nexus-connector-outbound-http/httpclient/outbound/httpcaller"
 
 w := worker.New(c, "my-queue", worker.Options{
     Plugins: []worker.Plugin{httpcaller.Plugin("http-endpoint")}, // the Nexus endpoint's name
@@ -111,7 +111,7 @@ converter.
 
 ## A working example
 
-[`testcaller/workflow.go`](../testcaller/workflow.go)'s `DemoWorkflow` makes one request with
+[`test/nexuscaller/workflow.go`](../test/nexuscaller/workflow.go)'s `DemoWorkflow` makes one request with
 `httpcaller.Request`, one with `httpcaller.NewWorkflowClient`, and one through Nexus directly. Run it
-with `go run ./testcaller/starter -demo` (see [Testing](testing.md)).
-[`testcaller/e2e_test.go`](../testcaller/e2e_test.go) calls `httpcaller.NewActivityClient` from activities.
+with `go run ./test/nexuscaller/starter -demo` (see [Testing](testing.md)).
+[`test/nexuscaller/e2e_test.go`](../test/nexuscaller/e2e_test.go) calls `httpcaller.NewActivityClient` from activities.

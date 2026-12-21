@@ -8,19 +8,22 @@ mistakes to avoid.
 
 ```
 endpoint-description.md     the endpoint description shown in the Temporal UI
-cmd/outbound/               the Outbound Connector's process: runner.RunOutboundConnector(connector.OutboundProgram)
+cmd/outbound/               the Outbound Connector's process: runner.RunOutboundConnector(outbound.Connector)
 cmd/configui/               the setup page (make configui), through the runner's setuppage
 cmd/gendocs/                writes docs/setup.md's tables (make docs)
-connector/                  the connector as the runner runs it: OutboundProgram and Outbound (the
-                            runner's OutboundConnector methods, and RunSetupPageTest), plus its tests
-httpconnector/              all request logic; settings.go has every variable it reads
-  httpcaller/               the calling plugin for callers' workers, Request, NewWorkflowClient and NewActivityClient (drop-in *http.Client)
-  internal/secretname/      secret-name rules (prefix, check, regex), shared by httpconnector and httpcaller
+config/                     every variable the connector reads (settings.go, names.go), the parsing of
+                            its domain lists, secrets and TLS setups, Config, SetupPageTitle
+httpclient/                 the request code: Send (one HTTP attempt) and everything it checks
+  outbound/                 the Outbound Connector: the Nexus operation and the Request activity
+                            (outbound.go), the runner's steps (runnersteps.go: Connector and its
+                            methods), the setup page's test (setuppage.go)
+    httpcaller/             the calling plugin for callers' workers, Request, NewWorkflowClient and NewActivityClient (drop-in *http.Client)
+internal/secretname/        secret-name rules (prefix, check, regex), shared by config, httpclient and httpcaller
 clients/                    the contract (http.nexusrpc.yaml, source of truth for the wire format) and
                             the typed clients generated from it; the connector imports clients/go/httpapi
                             — do not edit generated code
-testcaller/                 test workflows (CallerWorkflow, DemoWorkflow), worker, starter, end-to-end tests
-examples/github/            a typed connector for one API (GitHubService over httpconnector, GitHub's
+test/nexuscaller/           test workflows (CallerWorkflow, DemoWorkflow), worker, starter, end-to-end tests
+examples/github/            a typed connector for one API (GitHubService over httpclient/outbound, GitHub's
                             REST API), its worker and end-to-end test against a local fake;
                             docs/typed-connector.md walks through it
 version/                    Version, the release version (see RELEASING.md)
@@ -126,7 +129,7 @@ own task queue, or the same configuration if they are meant to share work.
    to Temporal, checks the namespace and that an endpoint targets it and `NEXUS_TASK_QUEUE`, and
    can send one GET through the Outbound Connector's request code. It changes no environment; it lists the
    `export` lines. The full list of variables is in docs/setup.md, generated from
-   `runner.OutboundSettings(connector.OutboundProgram)` (`httpconnector/settings.go`'s `Sections`,
+   `runner.OutboundSettings(outbound.Connector)` (`config/settings.go`'s `Sections`,
    plus the task queue, logging and `TEMPORAL_*` from the runner).
 
    | Variable | Value |
@@ -174,7 +177,7 @@ one connector attempt + 10s. A caller's own `CheckRedirect` makes `http.Client` 
 one operation per hop, whatever `HTTP_CONNECTOR_ALLOW_REDIRECTS` says (docs/calling-with-plugin.md).
 
 Any language can call with a Nexus client for `HTTPService` on the endpoint
-(docs/calling-nexus.md). Go callers use `clients/go/httpapi`; `testcaller/workflow.go`
+(docs/calling-nexus.md). Go callers use `clients/go/httpapi`; `test/nexuscaller/workflow.go`
 (`CallerWorkflow`, Nexus directly; `DemoWorkflow`, all three ways) is a working example to copy.
 Other languages use the generated callers in `clients/` (clients/README.md).
 
@@ -287,9 +290,9 @@ and isn't encrypted, and the demo (`DEMO_ENCRYPTION_KEY`,
   terminals:
 
   ```bash
-  go run ./testcaller/worker
-  go run ./testcaller/starter                     # GET GitHub's latest Temporal release (allow api.github.com)
-  go run ./testcaller/starter -url https://api.github.com/repos/temporalio/no-such-repo/releases/latest   # a final 404
+  go run ./test/nexuscaller/worker
+  go run ./test/nexuscaller/starter                     # GET GitHub's latest Temporal release (allow api.github.com)
+  go run ./test/nexuscaller/starter -url https://api.github.com/repos/temporalio/no-such-repo/releases/latest   # a final 404
   ```
 
   Flags: `-url`, `-method`, `-body`, `-timeout` (the Nexus operation's timeout; none by default),
@@ -361,13 +364,13 @@ field.
 
 ```bash
 make generate   # regenerate every client in clients/ from clients/http.nexusrpc.yaml (downloads the pinned nexgen into .build/)
-make docs       # regenerate docs/setup.md's tables of environment variables (httpconnector/settings.go, the runner)
+make docs       # regenerate docs/setup.md's tables of environment variables (config/settings.go, the runner)
 make configui   # serve the setup page on http://localhost:8090
-make test       # go test -race; includes testcaller's end-to-end test, which needs the temporal CLI
+make test       # go test -race; includes nexuscaller's end-to-end test, which needs the temporal CLI
 make lint       # golangci-lint
 make version    # print version/version.go's Version, failing unless it is a valid release version
 make ci         # version, vet, workflowcheck, lint, test
-go test ./httpconnector -run TestRequest_429CachesKey -v   # single test
+go test ./httpclient -run TestRequest_429CachesKey -v      # single test
 go test -short ./...                                           # skip the end-to-end test
 ```
 
@@ -379,7 +382,7 @@ go test -short ./...                                           # skip the end-to
   `Request`. Keep them. Optional fields are pointers; `method` has a
   `MethodOrDefault()` accessor. The generated `MarshalJSON`/`UnmarshalJSON` validate against the
   contract.
-- **A new environment variable goes in `httpconnector/settings.go`**: a `settings.Define` with its
+- **A new environment variable goes in `config/settings.go`** (its name in `config/names.go`): a `settings.Define` with its
   help, default, required and check (a shared parse function from `settings`, such as
   `settings.Minutes`, where one fits), added to a section in `Sections`; read it with
   `.From(vals)` in `ConfigFrom` into a new `Config` field. The task queue, logging and `TEMPORAL_*`
@@ -390,14 +393,14 @@ go test -short ./...                                           # skip the end-to
   variable a library reads from the process's environment itself (such as `HTTPS_PROXY`) is listed
   with `External` (and `Aliases`, and `Mask` if part of it is secret); the setup page shows it
   read-only. Secrets a request names are read through `lookupSecret` (only variables starting
-  with `SecretEnvPrefix`) from `HTTPActivities.env`.
-- Outside the package, `connector` uses `Sections`, `ConfigFrom`, `New` and `HTTPActivities`
-  (`Register`, `Warnings`, `Describe`, `CheckSecretsAllowed`, `Send`), `ActivityLine` and
-  `SecretEnvPrefix`; `testcaller` uses `connector.OutboundProgram` (`NewConnector`, then
+  with `SecretEnvPrefix`) from `httpclient.Client.env`.
+- `outbound` uses `config.Sections`, `config.ConfigFrom`, `httpclient.New` and `httpclient.Client`
+  (`CheckStart`, `AttemptTimeout`, `Warnings`, `Problems`, `Describe`, `CheckSecretsAllowed`, `Send`) and
+  `config.SecretEnvPrefix`; `nexuscaller` uses `outbound.Connector` (`NewConnector`, then
   `ConfigureConnector` and `RegisterNexusOperationHandlers`), `AllowedDomainsEnvVar`,
   `AttemptTimeoutEnvVar`, `SecretEnvPrefix` and `SecretDomainsSuffix`. Each loads the settings the
   same way: `runner.OutboundSettings(program).Load(env)`, then `ConfigureConnector(vals, env)` or
-  `httpconnector.New(httpconnector.ConfigFrom(vals), env)`. `ApplyStatus`, `Send`,
+  `outbound.New(config.ConfigFrom(vals), env)`. `ApplyStatus`, `Send`,
   `Validate`, `CheckDomain`, `ScheduleToClose`, `MaxDuration`, `ActivityOptions`, `RateLimitKey`,
   `InvalidRequestError`, `SecretEnvPrefix`, `SecretDomainsSuffix`, `CheckSecretDomains`, `ConfigFrom`, `RateLimitMinutesEnvVar`, `MaxDurationEnvVar`, `AttemptTimeoutEnvVar`, `AllowRedirectsEnvVar` and `DisableAllowlist` are
   exported on purpose, though few are used outside the package: they are
@@ -419,8 +422,8 @@ go test -short ./...                                           # skip the end-to
   operation failed, and must never get another request's response. `operationDeadline` and
   `cancelOnContextEnd` keep the operation running when an attempt times out or the worker stops,
   so the retry can rejoin it.
-- `HTTPActivities.Register(w)` registers the Nexus service and the `Request`
-  activity (`RegisterActivityWithOptions`). It uses the one `HTTPActivities` it is called on for
+- `outbound.Activities.Register(w)` registers the Nexus service and the `Request`
+  activity (`RegisterActivityWithOptions`). It uses the one `Activities` it is called on for
   everything it registers, so one rate-limit cache is shared. Keep that.
 - A secret value must never enter the request, history, the rate-limit key, error messages, or
   logs. Any new place a response or error text reaches the caller goes through `redact` or
@@ -443,30 +446,31 @@ See [docs/how-it-works.md](docs/how-it-works.md) for the full package guide and 
 request through the code.
 
 - `clients/http.nexusrpc.yaml` — the contract; every client in `clients/` is generated from it.
-- `httpconnector/` — nearly all logic.
-  - `settings.go`: `Sections`, `TemporalDocs` (cmd/gendocs adds it to `TEMPORAL_ADDRESS`),
+- `config/` — every variable and its parsing; `httpclient/` — the request code; `httpclient/outbound/` — the Nexus operation, the activity and the runner's steps.
+  - `config/settings.go`: `Sections`, `TemporalDocs` (cmd/gendocs adds it to `TEMPORAL_ADDRESS`),
     `ConfigFrom(vals)`, and every variable the connector reads, with the shared parse functions
     (`settings.Bool`, `settings.Minutes`) and the variable-specific ones (`parseAllowedDomains`,
     `parseAttemptTimeout`), `secretsFamily` (`HTTP_CONNECTOR_SECRET_<NAME>` with `<NAME>_DOMAINS`,
     checked by `ReadSecretDomains`), and the Network section.
-  - `http.go`: `Config` and `New(cfg, env)`; `HTTPActivities`, which `connector.Outbound` wraps:
-    `Register(w)`, which builds the Nexus operation inline; `Send`, one HTTP attempt that needs no
+  - `httpclient/http.go`: `New(cfg, env)` (`cfg` a `config.Config`); `Client`, which
+    `outbound.Activities` embeds; `Send`, one HTTP attempt that needs no
     Temporal context (its logger is the activity's or the Nexus operation's, else slog's default),
     and logs one `HTTP request` line per request (method, host, status, duration; never headers,
     query, body or secrets), or `HTTP request failed` with the redacted error;
-    the `Request` activity, which is `Send` while heartbeating every `heartbeatInterval`, returning a
+    the `Request` activity (`outbound/outbound.go`, with `Register(w)`, which builds the Nexus
+    operation inline), which is `Send` while heartbeating every `heartbeatInterval`, returning a
     `CanceledError` when its context is cancelled (unless the worker is stopping); `ApplyStatus`, which turns a response's status into the result (clears or marks the
     rate-limit key, builds the error) and which a library caller also calls to remap a 2xx
     whose body says otherwise, in any context, so keep every status decision in it;
     `categorizeError()` (status → an unexported `failureKind`: final, retry, or rate-limited).
   - `redact.go`: `redact` and `redactResponse`.
-  - The operation validates first (`checkStart`: `build` with `a.env`, as `Validate` does, then `CheckDomain`, then `CheckSecretDomains`, then `ScheduleToClose` from
+  - The operation validates first (`CheckStart`: `build` with `a.env`, as `Validate` does, then `CheckDomain`, then `CheckSecretDomains`, then `ScheduleToClose` from
     the `operation-timeout` header) and returns a `BadRequest` handler error (message: the reason, redacted, also logged; cause: a
     non-retryable ApplicationError from `InvalidRequestError`, with an empty `RequestOutput` detail) without starting an activity. Otherwise it starts
     `Request` with `ActivityOptions(id, total)`. Activity ID is `"http-" + Nexus request ID`, so a
     retried Nexus start reaches the same activity.
   - `ActivityOptions` (a method, since it needs the setting): StartToClose `attemptTimeout`, from
-    `AttemptTimeoutEnvVar` (default 60s, in `timeout.go`; each request's `http.Client` timeout is
+    `AttemptTimeoutEnvVar` (default 60s, in `config`; each request's `http.Client` timeout is
     `requestTimeout()`, `requestMargin` 5s less);
     ScheduleToClose from `ScheduleToClose`; no attempt limit; policy backoff 5s×3 up to 5m, used
     by retryable errors and attempt timeouts.
@@ -483,39 +487,38 @@ request through the code.
     `finalError` is NonRetryable; `retryableError` leaves the delay to the retry policy;
     `rateLimitedError` sets `NextRetryDelay` to the rest of the window, or a 429's shorter
     `Retry-After`. There is no loop in the activity.
-  - `allowlist.go`: `AllowedDomainsEnvVar`, given to `New` as `Config.AllowedDomains` into `HTTPActivities.domains` (required; nil,
-    from `DisableAllowlist`, = any host); `ParseDomains`, which checks a list for the variable and
-    each secret's `_DOMAINS`; `CheckDomain`, a method because the list lives on `HTTPActivities`, called by the
+  - `allowlist.go`: `AllowedDomainsEnvVar`, given to `New` as `Config.AllowedDomains` into `Client.domains` (required; nil,
+    from `DisableAllowlist`, = any host); `config.ParseDomains` (`config/domains.go`) checks a list for the variable and
+    each secret's `_DOMAINS`; `CheckDomain`, a method because the list lives on `Client`, called by the
     operation and again by `Send` before sending. Matches the lower-cased host without port
     or trailing dot, exactly or as a subdomain at a dot boundary; an IP address, as entry or host,
-    only exactly. Exclusions stay in the slice with their `Exclude` (`!`) prefix; `hostIn` refuses a
+    only exactly. Exclusions stay in the slice with their `Exclude` (`!`) prefix; `config.HostIn` refuses a
     host under any of them, whatever the order.
-  - `timeout.go`: `MaxDurationEnvVar` (default 25h in `setup`, given to `New` as
-    `Config.MaxDuration` into `HTTPActivities.maxTotal`, exported as `MaxDuration()`; there is
-    always a maximum); `AttemptTimeoutEnvVar` with `DefaultAttemptTimeout`, `MinAttemptTimeout` and
-    `requestMargin`, the attempt timeout's constants; and
+  - `timeout.go`: `MaxDuration()` (`config.MaxDurationEnvVar`, default 25h, given to `New` as
+    `Config.MaxDuration` into `Client.maxTotal`; there is always a maximum); `AttemptTimeout()`
+    (`config.AttemptTimeoutEnvVar`, at least `config.MinAttemptTimeout`); `requestMargin`; and
     `ScheduleToClose(header)`, which is `deadline.ScheduleToClose` with the maximum and one attempt:
     no header → the maximum; else header − `deadline.CallbackMargin` (10s), capped at the maximum,
     or an error wrapping `deadline.ErrTooShort` if under one attempt, with a hint naming
     `AttemptTimeoutEnvVar`. The server rewrites the header at dispatch, so
     queue time is already subtracted.
-  - `ratelimiter.go`: the `limiter`, owned by `HTTPActivities`. A 429 marks the key; while marked,
+  - `ratelimiter.go`: the `limiter`, owned by `Client`. A 429 marks the key; while marked,
     `Send` fails without sending, with `NextRetryDelay`; a 2xx clears it; `mark` evicts expired
     entries, and holds at most `maxLimiterKeys` (10,000), dropping the key whose wait ends first. It takes an explicit `now`. `retryAfter` reads a 429's `Retry-After` (seconds or an
     HTTP date) and returns it if shorter than the window, else the window; `mark` holds the key
-    that long. The window is `Config.RateLimitWindow`, read by `setup` with `settings.Minutes`
+    that long. The window is `Config.RateLimitWindow`, read by `config` with `settings.Minutes`
     (default 5m).
-- `tls.go`: `TLSEnvPrefix` and the suffixes, `TLS` (`Config.TLS`, name → hosts and `*tls.Config`),
-  `tlsFamily` with `readTLS` (loads each setup's files with the shared `tlsfiles.Files`, every
-  problem at once); `newTransport`, which `New` uses: `http.DefaultTransport` with no setups, else a
+- `tls.go`: `config/tls.go` has `tlsFamily` with `readTLS` (loads each setup's files with the shared
+  `tlsfiles.Files`, every problem at once) into `config.TLS` (`Config.TLS`, name → hosts and
+  `*tls.Config`); `httpclient/tls.go` has `newTransport`, which `New` uses: `http.DefaultTransport` with no setups, else a
   `tlsRouter` holding a clone of it per setup with that setup's `TLSClientConfig`. The router picks
   the transport per request by the host's most specific entry (`route`), so each redirect hop gets
   its own host's setup and a client certificate reaches no other host. `CheckTLS`, called by the
   operation and `Send` after `CheckDomain`, and `checkRedirect`, refuse an `http` URL to a host with
   a setup. `Describe` lists each setup.
-- `secretdomains.go`: `SecretDomainsSuffix`; `ReadSecretDomains(env.Environ())`, the secrets
-  family's check in `settings.go`, given to `New` as `Config.SecretDomains`
-  into `HTTPActivities.secretDomains` (secret variable → domains, nil = any allowed host; a
+- `secretdomains.go`: `config.ReadSecretDomains(env.Environ())` (`config/secrets.go`), the secrets
+  family's check in `config/settings.go`, given to `New` as `Config.SecretDomains`
+  into `Client.secretDomains` (secret variable → domains, nil = any allowed host; a
   variable not in it is sent nowhere), which reports every secret without a list, every list
   without a secret, every secret starting with `Bearer ` or `Basic ` or of the form `<scheme> <key>`
   (`checkNoScheme`), and every secret or list whose name isn't `A-Z`, `0-9` and `_` after the
@@ -548,9 +551,9 @@ request through the code.
   whatever the status; so is a 2xx whose body isn't UTF-8 (`Send` logs it, with the first
   `logBodyBytes` escaped and redacted), while another status keeps its result without the body. Every
   error gets a `httpcaller.ErrorType*` Type; add a constant for a new kind of failure.
-- `describe.go`: `Describe`, the allowlist and secret lines, and `ActivityLine`, for the setup
-  page's Test; `Warnings(env)`, settings allowed but probably mistakes, which
-  `connector.VerifyConfigurationValues` returns so the runner logs them at startup.
+- `describe.go`: `Describe`, the allowlist and secret lines, for the setup
+  page's Test (`ActivityLine` is in `outbound/setuppage.go`); `Warnings(env)`, settings allowed but
+  probably mistakes, and `Problems(env)`, which `outbound.VerifyConfigurationValues` returns so the runner logs them at startup.
 - `httpcaller/` — `Plugin` (`callplugin.New` for `HTTPService`), `Endpoint`, `Request`;
   `NewWorkflowClient` (`workflowTransport`: records each request as a Nexus operation in the
   workflow's history); `NewActivityClient` (`clientTransport`: a standalone Nexus operation;
@@ -559,16 +562,16 @@ request through the code.
   `CheckRedirect` returns `http.ErrUseLastResponse`: the connector follows redirects. Outside an
   activity, every request from `NewActivityClient` fails, saying so.
 - `internal/secretname/` — `Prefix`, `Pattern`, `Is` and `Check` (refusal for a misspelled name);
-  shared by `httpconnector` and `httpcaller` to avoid an import cycle.
-- `connector/` — `OutboundProgram` (`httpconnector.Sections`, `VerifyConfigurationValues`, the
-  setup page's test fields, `EndpointName` `http-endpoint`) and `Outbound`, the runner's
-  `OutboundConnector`: `ConfigureConnector` builds an `HTTPActivities`;
+  shared by `config`, `httpclient` and `httpcaller` to avoid an import cycle.
+- `httpclient/outbound/runnersteps.go` — `Connector` (`config.Sections`, `VerifyConfigurationValues`, the
+  setup page's test fields, `EndpointName` `http-endpoint`) and `connector`, the runner's
+  `OutboundConnector`: `ConfigureConnector` builds an `Activities`;
   `WaitUntilExternalSystemIsReachable` and `ReleaseResources` do nothing (no one system, nothing
   held open); `RegisterNexusOperationHandlers` calls `Register`. `RunSetupPageTest` (setup page
   only) lists `Describe` and `ActivityLine`, reports `CheckSecretsAllowed`, and sends one GET with
   `Send` if the page gives a URL.
 - `cmd/outbound` — the Outbound Connector's process:
-  `runner.RunOutboundConnector(connector.OutboundProgram)`. The runner checks every setting, runs
+  `runner.RunOutboundConnector(outbound.Connector)`. The runner checks every setting, runs
   `VerifyConfigurationValues` and `ConfigureConnector`, writes the startup log (before connecting,
   even when it can't start), connects to Temporal, stops with every problem at once, checks the
   payload codec, then runs a worker on `NEXUS_TASK_QUEUE` with `RegisterNexusOperationHandlers`,
@@ -585,7 +588,7 @@ request through the code.
   `test/encryption`).
 - `cmd/configui/` — the setup page, never imported by the Outbound Connector. The page is
   `nexus-connector-shared/configui` (it renders only from `/api/settings`; its own tests use
-  made-up programs); `main.go` runs it with `setuppage.Programs(&connector.OutboundProgram, nil, ...)`,
+  made-up programs); `main.go` runs it with `setuppage.Programs(&outbound.Connector, nil, ...)`,
   whose Connector check runs `ConfigureConnector`, `WaitUntilExternalSystemIsReachable` and
   `RunSetupPageTest`. A test runs against `settings.Map` built from the process's environment with
   the page's values in place of every variable the program owns; nothing calls `os.Setenv`. External
@@ -593,7 +596,7 @@ request through the code.
   masked, and `/api/test` refuses them. The page shows what the Temporal profile file sets
   (with envconfig's loader), and the Temporal check says which profile it read. configui must not
   make its own client (`TestNoOwnClient`): its checks go through the connector package.
-- `testcaller/` — test only: `CallerWorkflow(req, timeout)` (Nexus directly; the operation timeout,
+- `test/nexuscaller/` — test only: `CallerWorkflow(req, timeout)` (Nexus directly; the operation timeout,
   0 for none), `DemoWorkflow(url)` (`httpcaller.Request`, `httpcaller.NewWorkflowClient` in the
   workflow, Nexus directly), a worker (with `httpcaller.Plugin(EndpointName)`), a starter (`-demo`), and the
   end-to-end tests. `ClientOptions` (worker and starter)
@@ -608,25 +611,25 @@ request through the code.
 
 See [docs/testing.md](docs/testing.md) for how to run the test workflow and the test suites.
 
-- `httpconnector/` — `Request` in the SDK's activity test environment against `httptest`
+- `httpclient/` — `Send` in the SDK's activity test environment against `httptest`
   servers (helpers `runRequest`, `appErr`, `countingServer`, `headers`, `query`), plus `Validate` and
   `categorizeError`. The limiter takes an explicit `now` (`ratelimiter_test.go`). Tests use
   `newWithWindow(testWindow)` (in `http_test.go`, which calls `New` with a `Config`) rather than
   the environment variables; it allows no secret anywhere,
   so tests that send secrets but aren't about their domains wrap it in `anySecretHost`.
   `secretdomains_test.go` tries to send secrets to hosts their lists don't hold.
-- `httpconnector/settings_test.go` — each variable's parse function and default
+- `config/settings_test.go` — each variable's parse function and default
   (`TestConfig_Defaults` asserts the default limit, 25h, and attempt, 60s), every problem reported
   at once, and that `ConfigFrom` reads only the env it is given, all through
   the runner's `OutboundSettings` with `Sections`. `TestReadSecretDomains_SecretWithScheme` covers the startup
   check on a secret holding `Bearer `/`Basic `.
-- `httpconnector/httpcaller/` (unit tests in `client_test.go`) — `toInput`, `authorization`,
+- `httpclient/outbound/httpcaller/` (unit tests in `client_test.go`) — `toInput`, `authorization`,
   `result`, and a refused request failing before anything starts; `activityOperationDeadline`,
   `ActivityError`; `TestNewActivityClient_OutsideActivity` and `TestNewWorkflowClient_RequestTooLargeOnceEncoded` and `TestNewWorkflowClient_SharedAcrossCoroutinesPanicsClearly`.
 - `nexus-connector-shared/` — its own tests, including `settings/nobypass_test.go`, which parses
   every non-test Go file and fails on a direct environment read outside `settings/env.go`, and the
   setup page's generic tests (local only, bad requests, the profile file, external variables).
-- `connector/` — `TestStartupLog` (the runner's startup log: settings as given, defaults marked,
+- `httpclient/outbound/` — `Request` heartbeating and ending Canceled, `ActivityOptions`, `TestStartupLog` (the runner's startup log: settings as given, defaults marked,
   secrets hidden, `Warnings` included) and `TestOutboundConnector`, the SDK's built-in tests against
   a local server.
 - `cmd/configui/` — the settings JSON (every variable in order, secrets only as set or not, external
@@ -636,7 +639,7 @@ See [docs/testing.md](docs/testing.md) for how to run the test workflow and the 
 - `examples/github/` — the typed connector end to end against a local fake of GitHub's
   latest-release endpoint (needs the `temporal` CLI): a release, a 404 as `ReleaseNotFound`, and a
   rate-limit 403 (`x-ratelimit-remaining: 0`) retried after its `x-ratelimit-reset`.
-- `testcaller/e2e_test.go` — starts a dev server with the `temporal` CLI (skipped if it isn't on
+- `test/nexuscaller/e2e_test.go` — starts a dev server with the `temporal` CLI (skipped if it isn't on
   the PATH, or with `-short`; callbacks and standalone Nexus operations enabled), creates both
   namespaces and the endpoint, runs both workers
   in-process, and runs `CallerWorkflow` against `httptest` servers: success, a retried 503,

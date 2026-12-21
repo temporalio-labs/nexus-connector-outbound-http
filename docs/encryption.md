@@ -119,7 +119,7 @@ management service.
 
    Each payload's `encoding` is `binary/encrypted`.
 
-The demo's encryption is in `testcaller/client.go`, between `BEGIN ENCRYPTION (optional)` and
+The demo's encryption is in `test/nexuscaller/client.go`, between `BEGIN ENCRYPTION (optional)` and
 `END ENCRYPTION (optional)`, plus an import marked `ENCRYPTION (optional)`. Delete them to copy the
 test caller without encryption, or replace the demo codec with yours.
 
